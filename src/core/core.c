@@ -402,10 +402,14 @@ void mCoreTakeScreenshot(struct mCore* core) {
 bool mCoreTakeScreenshotVF(struct mCore* core, struct VFile* vf) {
 #ifdef USE_PNG
 	size_t stride;
-	const void* pixels = 0;
+	const void* pixels = NULL;
 	unsigned width, height;
 	core->currentVideoSize(core, &width, &height);
 	core->getPixels(core, &pixels, &stride);
+	if (!pixels) {
+		return false;
+	}
+
 	png_structp png = PNGWriteOpen(vf);
 	png_infop info = PNGWriteHeader(png, width, height, mCOLOR_NATIVE);
 	bool success = PNGWritePixels(png, width, height, stride, pixels, mCOLOR_NATIVE);
@@ -465,7 +469,7 @@ void* mCoreGetMemoryBlockMasked(struct mCore* core, uint32_t start, size_t* size
 	return out;
 }
 
-const struct mCoreMemoryBlock* mCoreGetMemoryBlockInfo(struct mCore* core, uint32_t address) {
+const struct mCoreMemoryBlock* mCoreGetMemoryBlockInfo(const struct mCore* core, uint32_t address) {
 	const struct mCoreMemoryBlock* blocks;
 	size_t nBlocks = core->listMemoryBlocks(core, &blocks);
 	size_t i;
@@ -480,6 +484,18 @@ const struct mCoreMemoryBlock* mCoreGetMemoryBlockInfo(struct mCore* core, uint3
 			continue;
 		}
 		return &blocks[i];
+	}
+	return NULL;
+}
+
+const struct mCoreRegisterInfo* mCoreGetRegisterInfo(const struct mCore* core, const char* name) {
+	const struct mCoreRegisterInfo* registers;
+	size_t nRegisters = core->listRegisters(core, &registers);
+	size_t i;
+	for (i = 0; i < nRegisters; ++i) {
+		if (strcmp(name, registers[i].name) == 0) {
+			return &registers[i];
+		}
 	}
 	return NULL;
 }
