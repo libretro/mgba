@@ -240,6 +240,13 @@ elseif(UNIX)
 	list(APPEND VFS_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/util/vfs/vfs-dirent.c)
 	file(GLOB OS_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/posix/*.c)
 	source_group("POSIX-specific code" FILES ${OS_SRC})
+elseif(NINTENDO_SWITCH2)
+    add_definitions(-D_GNU_SOURCE)
+    list(APPEND OS_DEFINES ENABLE_VFS ENABLE_VFS_FILE ENABLE_DIRECTORIES)
+    list(APPEND VFS_SRC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/util/vfs/vfs-file.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/util/vfs/vfs-dirent.c
+    )
 endif()
 
 if(APPLE)
@@ -1113,6 +1120,31 @@ if(BUILD_LIBRETRO)
 		install(TARGETS ${BINARY_NAME}_libretro
 			LIBRARY DESTINATION ${LIBRETRO_LIBDIR} COMPONENT ${BINARY_NAME}_libretro NAMELINK_SKIP
 			ARCHIVE DESTINATION ${LIBRETRO_LIBDIR} COMPONENT ${BINARY_NAME}_libretro)
+	endif()
+
+	if(NINTENDO_SWITCH2)
+		set_target_properties(${BINARY_NAME}_libretro PROPERTIES
+			OUTPUT_NAME "${BINARY_NAME}_libretro${LIBRETRO_SUFFIX}"
+			SUFFIX ".elf"
+			NO_SONAME TRUE
+		)
+
+		target_link_options(${BINARY_NAME}_libretro PRIVATE
+			"-Wl,-soname,${BINARY_NAME}_libretro${LIBRETRO_SUFFIX}.nro"
+		)
+
+		file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/nro")
+		ounce_create_library_nro(
+			${BINARY_NAME}_libretro
+			OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nro"
+		)
+
+		add_custom_command(TARGET ${BINARY_NAME}_libretro POST_BUILD
+			COMMAND "${CMAKE_COMMAND}" -E rename
+			"${CMAKE_BINARY_DIR}/nro/${BINARY_NAME}_libretro${LIBRETRO_SUFFIX}.elf"
+			"${CMAKE_BINARY_DIR}/nro/${BINARY_NAME}_libretro${LIBRETRO_SUFFIX}.nro"
+			VERBATIM
+		)
 	endif()
 endif()
 
