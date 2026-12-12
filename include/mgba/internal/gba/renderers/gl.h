@@ -137,7 +137,7 @@ enum {
 struct GBAVideoGLShader {
 	GLuint program;
 	GLuint vao;
-	GLuint uniforms[GBA_GL_UNIFORM_MAX];
+	GLint uniforms[GBA_GL_UNIFORM_MAX];
 };
 
 struct GBAVideoGLRenderer {
