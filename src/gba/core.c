@@ -555,6 +555,32 @@ static void _GBACoreSetVideoGLTex(struct mCore* core, unsigned texid) {
 #endif
 }
 
+#ifdef BUILD_LIBRETRO_GL
+GLuint GBACoreGLFramebuffer(struct mCore* core) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	return gbacore->glRenderer.ready ? gbacore->glRenderer.targets.fbo[GBA_GL_FBO_OUTPUT] : 0;
+}
+
+bool GBACoreGLFramePending(struct mCore* core) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	return gbacore->glRenderer.lastY >= 0;
+}
+
+bool GBACoreGLResize(struct mCore* core, int scale, GLuint texture) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	if (!GBAVideoGLRendererResize(&gbacore->glRenderer, scale, texture)) {
+		return false;
+	}
+	mCoreConfigSetIntValue(&core->config, "videoScale", scale);
+	return true;
+}
+
+void GBACoreGLContextLost(struct mCore* core) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	gbacore->glRenderer.contextLost = true;
+}
+#endif
+
 static void _GBACoreGetPixels(struct mCore* core, const void** buffer, size_t* stride) {
 	struct GBA* gba = core->board;
 	gba->video.renderer->getPixels(gba->video.renderer, stride, buffer);
@@ -772,7 +798,11 @@ static void _GBACoreReset(struct mCore* core) {
 			gbacore->proxyRenderer.flushScanline = flushScanline;
 		}
 #endif
-		if (renderer) {
+		if (renderer
+#ifdef BUILD_LIBRETRO_GL
+		    && (renderer != &gbacore->glRenderer.d || renderer != gba->video.renderer)
+#endif
+		) {
 			GBAVideoAssociateRenderer(&gba->video, renderer);
 		}
 	}

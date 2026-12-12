@@ -18,7 +18,9 @@ CXX_GUARD_START
 
 #ifdef BUILD_GLES3
 
-#ifdef USE_EPOXY
+#ifdef BUILD_LIBRETRO_GL
+#include "libretro-gl-functions.h"
+#elif defined(USE_EPOXY)
 #include <epoxy/gl.h>
 #elif defined(__APPLE__)
 #include <OpenGL/gl3.h>
@@ -40,9 +42,6 @@ struct GBAVideoGLAffine {
 };
 
 struct GBAVideoGLBackground {
-	GLuint fbo;
-	GLuint tex;
-
 	unsigned index;
 	int enabledAtY;
 	unsigned priority;
@@ -135,7 +134,14 @@ enum {
 struct GBAVideoGLShader {
 	GLuint program;
 	GLuint vao;
-	GLuint uniforms[GBA_GL_UNIFORM_MAX];
+	GLint uniforms[GBA_GL_UNIFORM_MAX];
+};
+
+struct GBAVideoGLTargets {
+	GLuint fbo[GBA_GL_FBO_MAX];
+	GLuint layers[GBA_GL_TEX_MAX];
+	GLuint bgFbo[4];
+	GLuint bgTex[4];
 };
 
 struct GBAVideoGLRenderer {
@@ -151,12 +157,16 @@ struct GBAVideoGLRenderer {
 	int16_t objOffsetX;
 	int16_t objOffsetY;
 
-	GLuint fbo[GBA_GL_FBO_MAX];
-	GLuint layers[GBA_GL_TEX_MAX];
+	struct GBAVideoGLTargets targets;
 	GLuint vbo;
 
 	GLuint outputTex;
 	bool outputTexDirty;
+	bool isEs;
+#ifdef BUILD_LIBRETRO_GL
+	bool contextLost;
+	bool ready;
+#endif
 
 	GLuint paletteTex;
 	uint16_t shadowPalette[GBA_VIDEO_VERTICAL_PIXELS][512];
@@ -211,6 +221,14 @@ struct GBAVideoGLRenderer {
 
 void GBAVideoGLRendererCreate(struct GBAVideoGLRenderer* renderer);
 void GBAVideoGLRendererSetScale(struct GBAVideoGLRenderer* renderer, int scale);
+
+#ifdef BUILD_LIBRETRO_GL
+bool GBAVideoGLRendererResize(struct GBAVideoGLRenderer* renderer, int scale, GLuint texture);
+GLuint GBACoreGLFramebuffer(struct mCore* core);
+bool GBACoreGLFramePending(struct mCore* core);
+bool GBACoreGLResize(struct mCore* core, int scale, GLuint texture);
+void GBACoreGLContextLost(struct mCore* core);
+#endif
 
 #endif
 

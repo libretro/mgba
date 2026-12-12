@@ -67,7 +67,8 @@ static const GLchar* const _gles3Header =
 	"precision highp float;\n"
 	"precision highp int;\n"
 	"precision highp sampler2D;\n"
-	"precision highp isampler2D;\n";
+	"precision highp isampler2D;\n"
+	"precision highp usampler2D;\n";
 
 static const GLchar* const _gl3Header =
 	"#version 330 core\n"
@@ -93,7 +94,7 @@ static const char* const _renderTile16 =
 	"#endif\n"
 	"int renderTile(int tile, int paletteId, ivec2 localCoord) {\n"
 	"	int address = charBase + tile * 16 + (localCoord.x >> 2) + (localCoord.y << 1);\n"
-	"	int halfrow = texelFetch(vram, ivec2(address & 255, (address >> 8) VRAM_MASK), 0).r;\n"
+	"	int halfrow = int(texelFetch(vram, ivec2(address & 255, (address >> 8) VRAM_MASK), 0).r);\n"
 	"	int entry = (halfrow >> (4 * (localCoord.x & 3))) & 15;\n"
 	"	if (entry == 0) {\n"
 	"		discard;\n"
@@ -110,7 +111,7 @@ static const char* const _renderTile256 =
 	"#endif\n"
 	"int renderTile(int tile, int paletteId, ivec2 localCoord) {\n"
 	"	int address = charBase + tile * 32 + (localCoord.x >> 1) + (localCoord.y << 2);\n"
-	"	int halfrow = texelFetch(vram, ivec2(address & 255, (address >> 8) VRAM_MASK), 0).r;\n"
+	"	int halfrow = int(texelFetch(vram, ivec2(address & 255, (address >> 8) VRAM_MASK), 0).r);\n"
 	"	int entry = (halfrow >> (8 * (localCoord.x & 1))) & 255;\n"
 	"	if (entry == 0) {\n"
 	"		discard;\n"
@@ -137,7 +138,7 @@ static const struct GBAVideoGLUniform _uniformsMode0[] = {
 static const char* const _renderMode0 =
 	MOSAIC
 	"in vec2 texCoord;\n"
-	"uniform isampler2D vram;\n"
+	"uniform usampler2D vram;\n"
 	"uniform sampler2D palette;\n"
 	"uniform int screenBase;\n"
 	"uniform int charBase;\n"
@@ -172,7 +173,7 @@ static const char* const _renderMode0 =
 	"	coord &= 255;\n"
 	"	coord.y += wrap.x + wrap.y * doty;\n"
 	"	int mapAddress = screenBase + (coord.x >> 3) + (coord.y >> 3) * 32;\n"
-	"	int map = texelFetch(vram, ivec2(mapAddress & 255, mapAddress >> 8), 0).r;\n"
+	"	int map = int(texelFetch(vram, ivec2(mapAddress & 255, mapAddress >> 8), 0).r);\n"
 	"	if ((map & 1024) == 1024) {\n"
 	"		coord.x ^= 7;\n"
 	"	}\n"
@@ -264,7 +265,7 @@ static const char* const _interpolate =
 static const char* const _renderMode2 =
 	MOSAIC
 	"in vec2 texCoord;\n"
-	"uniform isampler2D vram;\n"
+	"uniform usampler2D vram;\n"
 	"uniform sampler2D palette;\n"
 	"uniform int screenBase;\n"
 	"uniform ivec2 oldCharBase;\n"
@@ -281,7 +282,7 @@ static const char* const _renderMode2 =
 	"int renderTile(ivec2 coord) {\n"
 	"	int map = (coord.x >> 11) + (((coord.y >> 7) & 0x7F0) << size);\n"
 	"	int mapAddress = screenBase + (map >> 1);\n"
-	"	int twomaps = texelFetch(vram, ivec2(mapAddress & 255, mapAddress >> 8), 0).r;\n"
+	"	int twomaps = int(texelFetch(vram, ivec2(mapAddress & 255, mapAddress >> 8), 0).r);\n"
 	"	int tile = (twomaps >> (8 * (map & 1))) & 255;\n"
 	"	int newCharBase = charBase;\n"
 	"	if (newCharBase != oldCharBase.x) {\n"
@@ -294,7 +295,7 @@ static const char* const _renderMode2 =
 	"		}\n"
 	"	}\n"
 	"	int address = newCharBase + tile * 32 + ((coord.x >> 9) & 3) + ((coord.y >> 6) & 0x1C);\n"
-	"	int halfrow = texelFetch(vram, ivec2(address & 255, address >> 8), 0).r;\n"
+	"	int halfrow = int(texelFetch(vram, ivec2(address & 255, address >> 8), 0).r);\n"
 	"	int entry = (halfrow >> (8 * ((coord.x >> 8) & 1))) & 255;\n"
 	"	if (entry == 0) {\n"
 	"		discard;\n"
@@ -323,7 +324,7 @@ static const struct GBAVideoGLUniform _uniformsMode35[] = {
 static const char* const _renderMode35 =
 	MOSAIC
 	"in vec2 texCoord;\n"
-	"uniform isampler2D vram;\n"
+	"uniform usampler2D vram;\n"
 	"uniform int charBase;\n"
 	"uniform ivec2 size;\n"
 	"uniform ivec4 transform[160];\n"
@@ -342,7 +343,7 @@ static const char* const _renderMode35 =
 	"		discard;\n"
 	"	}\n"
 	"	int address = charBase + (coord.x >> 8) + (coord.y >> 8) * size.x;\n"
-	"	int entry = texelFetch(vram, ivec2(address & 255, address >> 8), 0).r;\n"
+	"	int entry = int(texelFetch(vram, ivec2(address & 255, address >> 8), 0).r);\n"
 	"	color = vec4(float(entry & 0x1F) / 31., float((entry >> 5) & 0x1F) / 31., float((entry >> 10) & 0x1F) / 31., 1.);\n"
 	"}";
 
@@ -363,7 +364,7 @@ static const struct GBAVideoGLUniform _uniformsMode4[] = {
 static const char* const _renderMode4 =
 	MOSAIC
 	"in vec2 texCoord;\n"
-	"uniform isampler2D vram;\n"
+	"uniform usampler2D vram;\n"
 	"uniform sampler2D palette;\n"
 	"uniform int charBase;\n"
 	"uniform ivec2 size;\n"
@@ -383,7 +384,7 @@ static const char* const _renderMode4 =
 	"		discard;\n"
 	"	}\n"
 	"	int address = charBase + (coord.x >> 8) + (coord.y >> 8) * size.x;\n"
-	"	int twoEntries = texelFetch(vram, ivec2((address >> 1) & 255, address >> 9), 0).r;\n"
+	"	int twoEntries = int(texelFetch(vram, ivec2((address >> 1) & 255, address >> 9), 0).r);\n"
 	"	int entry = (twoEntries >> (8 * (address & 1))) & 255;\n"
 	"	if (entry == 0) {\n"
 	"		discard;\n"
@@ -412,7 +413,7 @@ static const struct GBAVideoGLUniform _uniformsObj[] = {
 static const char* const _renderObj =
 	MOSAIC
 	"in vec2 texCoord;\n"
-	"uniform isampler2D vram;\n"
+	"uniform usampler2D vram;\n"
 	"uniform sampler2D palette;\n"
 	"uniform int charBase;\n"
 	"uniform int tile;\n"
@@ -717,6 +718,15 @@ static void _compileShader(struct GBAVideoGLRenderer* glRenderer, struct GBAVide
 	}
 	glDeleteShader(fs);
 
+#ifdef BUILD_LIBRETRO_GL
+	GLint linked;
+	glGetProgramiv(program, GL_LINK_STATUS, &linked);
+	shader->vao = 0;
+	if (!linked) {
+		glRenderer->ready = false;
+		return;
+	}
+#endif
 	glGenVertexArrays(1, &shader->vao);
 	glBindVertexArray(shader->vao);
 	glBindBuffer(GL_ARRAY_BUFFER, glRenderer->vbo);
@@ -725,6 +735,9 @@ static void _compileShader(struct GBAVideoGLRenderer* glRenderer, struct GBAVide
 	glVertexAttribPointer(positionLocation, 2, GL_INT, GL_FALSE, 0, NULL);
 
 	size_t i;
+	for (i = 0; i < GBA_GL_UNIFORM_MAX; ++i) {
+		shader->uniforms[i] = -1;
+	}
 	for (i = 0; uniforms[i].name; ++i) {
 		shader->uniforms[uniforms[i].type] = glGetUniformLocation(program, uniforms[i].name);
 	}
@@ -749,38 +762,74 @@ static void _initFramebufferTexture(GLuint tex, GLenum format, GLenum attachment
 	_initFramebufferTextureEx(tex, format, format, GL_UNSIGNED_BYTE, attachment, scale);
 }
 
-static void _initFramebuffers(struct GBAVideoGLRenderer* glRenderer) {
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_OBJ]);
-	_initFramebufferTexture(glRenderer->layers[GBA_GL_TEX_OBJ_COLOR], GL_RGBA, GL_COLOR_ATTACHMENT0, glRenderer->scale);
-	_initFramebufferTextureEx(glRenderer->layers[GBA_GL_TEX_OBJ_FLAGS], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT1, glRenderer->scale);
-	_initFramebufferTextureEx(glRenderer->layers[GBA_GL_TEX_WINDOW], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT2, glRenderer->scale);
-	_initFramebufferTextureEx(glRenderer->layers[GBA_GL_TEX_OBJ_DEPTH], GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, GL_DEPTH_STENCIL_ATTACHMENT, glRenderer->scale);
+static void _createTargets(struct GBAVideoGLTargets* targets) {
+	glGenFramebuffers(GBA_GL_FBO_MAX, targets->fbo);
+	glGenTextures(GBA_GL_TEX_MAX, targets->layers);
+	glGenFramebuffers(4, targets->bgFbo);
+	glGenTextures(4, targets->bgTex);
+}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_BACKDROP]);
-	_initFramebufferTextureEx(glRenderer->layers[GBA_GL_TEX_BACKDROP], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT0, 0);
+static void _deleteTargets(struct GBAVideoGLTargets* targets) {
+	glDeleteFramebuffers(GBA_GL_FBO_MAX, targets->fbo);
+	glDeleteTextures(GBA_GL_TEX_MAX, targets->layers);
+	glDeleteFramebuffers(4, targets->bgFbo);
+	glDeleteTextures(4, targets->bgTex);
+}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_WINDOW]);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glRenderer->layers[GBA_GL_TEX_WINDOW], 0);
+static void _initFramebuffers(const struct GBAVideoGLTargets* targets, GLuint outputTex, int scale) {
+	glBindFramebuffer(GL_FRAMEBUFFER, targets->fbo[GBA_GL_FBO_OBJ]);
+	_initFramebufferTexture(targets->layers[GBA_GL_TEX_OBJ_COLOR], GL_RGBA, GL_COLOR_ATTACHMENT0, scale);
+	_initFramebufferTextureEx(targets->layers[GBA_GL_TEX_OBJ_FLAGS], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT1, scale);
+	_initFramebufferTextureEx(targets->layers[GBA_GL_TEX_WINDOW], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT2, scale);
+	_initFramebufferTextureEx(targets->layers[GBA_GL_TEX_OBJ_DEPTH], GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, GL_DEPTH_STENCIL_ATTACHMENT, scale);
 
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_OUTPUT]);
-	_initFramebufferTexture(glRenderer->outputTex, GL_RGB, GL_COLOR_ATTACHMENT0, glRenderer->scale);
-	glRenderer->outputTexDirty = false;
+	glBindFramebuffer(GL_FRAMEBUFFER, targets->fbo[GBA_GL_FBO_BACKDROP]);
+	_initFramebufferTextureEx(targets->layers[GBA_GL_TEX_BACKDROP], GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE, GL_COLOR_ATTACHMENT0, 0);
 
-	int i;
-	for (i = 0; i < 4; ++i) {
-		struct GBAVideoGLBackground* bg = &glRenderer->bg[i];
-		glBindFramebuffer(GL_FRAMEBUFFER, bg->fbo);
-		_initFramebufferTexture(bg->tex, GL_RGBA, GL_COLOR_ATTACHMENT0, glRenderer->scale);
+	glBindFramebuffer(GL_FRAMEBUFFER, targets->fbo[GBA_GL_FBO_WINDOW]);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, targets->layers[GBA_GL_TEX_WINDOW], 0);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, targets->fbo[GBA_GL_FBO_OUTPUT]);
+	_initFramebufferTexture(outputTex, GL_RGB, GL_COLOR_ATTACHMENT0, scale);
+
+	for (unsigned i = 0; i < 4; ++i) {
+		glBindFramebuffer(GL_FRAMEBUFFER, targets->bgFbo[i]);
+		_initFramebufferTexture(targets->bgTex[i], GL_RGBA, GL_COLOR_ATTACHMENT0, scale);
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+#ifdef BUILD_LIBRETRO_GL
+static bool _checkFramebuffers(const GLuint* framebuffers, unsigned count) {
+	for (unsigned i = 0; i < count; ++i) {
+		if (!framebuffers[i]) {
+			return false;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffers[i]);
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool _targetsReady(const struct GBAVideoGLTargets* targets) {
+	bool ready = _checkFramebuffers(targets->fbo, GBA_GL_FBO_MAX) && _checkFramebuffers(targets->bgFbo, 4);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	return ready;
+}
+#endif
+
+
+
 void GBAVideoGLRendererInit(struct GBAVideoRenderer* renderer) {
 	struct GBAVideoGLRenderer* glRenderer = (struct GBAVideoGLRenderer*) renderer;
 	glRenderer->temporaryBuffer = NULL;
+#ifdef BUILD_LIBRETRO_GL
+	glRenderer->contextLost = false;
+#endif
 
-	glGenFramebuffers(GBA_GL_FBO_MAX, glRenderer->fbo);
-	glGenTextures(GBA_GL_TEX_MAX, glRenderer->layers);
+	_createTargets(&glRenderer->targets);
 
 	glGenTextures(1, &glRenderer->vramTex);
 	glBindTexture(GL_TEXTURE_2D, glRenderer->vramTex);
@@ -798,24 +847,18 @@ void GBAVideoGLRendererInit(struct GBAVideoRenderer* renderer) {
 	glBindBuffer(GL_ARRAY_BUFFER, glRenderer->vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(_vertices), _vertices, GL_STATIC_DRAW);
 
-	int i;
-	for (i = 0; i < 4; ++i) {
-		struct GBAVideoGLBackground* bg = &glRenderer->bg[i];
-		bg->index = i;
-		glGenFramebuffers(1, &bg->fbo);
-		glGenTextures(1, &bg->tex);
-	}
+	_initFramebuffers(&glRenderer->targets, glRenderer->outputTex, glRenderer->scale);
+	glRenderer->outputTexDirty = false;
+#ifdef BUILD_LIBRETRO_GL
+	glRenderer->ready = _targetsReady(&glRenderer->targets);
+#endif
 
-	_initFramebuffers(glRenderer);
 
 	char log[2048];
 	const GLchar* shaderBuffer[4];
 	const GLubyte* version = glGetString(GL_VERSION);
-	if (strncmp((const char*) version, "OpenGL ES ", strlen("OpenGL ES ")) != 0) {
-		shaderBuffer[0] = _gl3Header;
-	} else {
-		shaderBuffer[0] = _gles3Header;
-	}
+	glRenderer->isEs = strncmp((const char*) version, "OpenGL ES ", strlen("OpenGL ES ")) == 0;
+	shaderBuffer[0] = glRenderer->isEs ? _gles3Header : _gl3Header;
 
 	GLuint vs = glCreateShader(GL_VERTEX_SHADER);
 	shaderBuffer[1] = _vertexShader;
@@ -876,29 +919,29 @@ void GBAVideoGLRendererInit(struct GBAVideoRenderer* renderer) {
 void GBAVideoGLRendererDeinit(struct GBAVideoRenderer* renderer) {
 	struct GBAVideoGLRenderer* glRenderer = (struct GBAVideoGLRenderer*) renderer;
 	if (glRenderer->temporaryBuffer) {
-		mappedMemoryFree(glRenderer->temporaryBuffer, GBA_VIDEO_HORIZONTAL_PIXELS * GBA_VIDEO_VERTICAL_PIXELS * glRenderer->scale * glRenderer->scale);
+		mappedMemoryFree(glRenderer->temporaryBuffer, GBA_VIDEO_HORIZONTAL_PIXELS * GBA_VIDEO_VERTICAL_PIXELS * glRenderer->scale * glRenderer->scale * sizeof(uint32_t));
+		glRenderer->temporaryBuffer = NULL;
 	}
-	glDeleteFramebuffers(GBA_GL_FBO_MAX, glRenderer->fbo);
-	glDeleteTextures(GBA_GL_TEX_MAX, glRenderer->layers);
+#ifdef BUILD_LIBRETRO_GL
+	glRenderer->ready = false;
+	if (glRenderer->contextLost) {
+		return;
+	}
+#endif
+	_deleteTargets(&glRenderer->targets);
 	glDeleteTextures(1, &glRenderer->vramTex);
 	glDeleteTextures(1, &glRenderer->paletteTex);
 	glDeleteBuffers(1, &glRenderer->vbo);
 
-	_deleteShader(&glRenderer->bgShader[0]);
-	_deleteShader(&glRenderer->bgShader[1]);
-	_deleteShader(&glRenderer->bgShader[2]);
-	_deleteShader(&glRenderer->bgShader[3]);
-	_deleteShader(&glRenderer->objShader[0]);
-	_deleteShader(&glRenderer->objShader[1]);
-	_deleteShader(&glRenderer->objShader[2]);
-	_deleteShader(&glRenderer->finalizeShader);
-
 	int i;
-	for (i = 0; i < 4; ++i) {
-		struct GBAVideoGLBackground* bg = &glRenderer->bg[i];
-		glDeleteFramebuffers(1, &bg->fbo);
-		glDeleteTextures(1, &bg->tex);
+	for (i = 0; i < 6; ++i) {
+		_deleteShader(&glRenderer->bgShader[i]);
 	}
+	for (i = 0; i < 3; ++i) {
+		_deleteShader(&glRenderer->objShader[i]);
+	}
+	_deleteShader(&glRenderer->windowShader);
+	_deleteShader(&glRenderer->finalizeShader);
 }
 
 void GBAVideoGLRendererReset(struct GBAVideoRenderer* renderer) {
@@ -1342,14 +1385,6 @@ static bool _needsVramUpload(struct GBAVideoGLRenderer* renderer, int y) {
 void GBAVideoGLRendererDrawScanline(struct GBAVideoRenderer* renderer, int y) {
 	struct GBAVideoGLRenderer* glRenderer = (struct GBAVideoGLRenderer*) renderer;
 
-	if (GBARegisterDISPCNTGetMode(glRenderer->dispcnt) != 0) {
-		if (glRenderer->firstAffine < 0) {
-			glRenderer->firstAffine = y;
-		}
-	} else {
-		glRenderer->firstAffine = -1;
-	}
-
 	if (_needsVramUpload(glRenderer, y) || glRenderer->oamDirty || glRenderer->regsDirty) {
 		if (glRenderer->firstY >= 0) {
 			_drawScanlines(glRenderer, y - 1);
@@ -1360,7 +1395,10 @@ void GBAVideoGLRendererDrawScanline(struct GBAVideoRenderer* renderer, int y) {
 	if (glRenderer->firstY < 0) {
 		glRenderer->firstY = y;
 	}
-	glRenderer->lastY = y;
+	/* Backgrounds enabled during VBlank can draw from line zero. */
+	if (y) {
+		glRenderer->lastY = y;
+	}
 
 	int i;
 	for (i = 0; i < 0x30; ++i) {
@@ -1370,6 +1408,15 @@ void GBAVideoGLRendererDrawScanline(struct GBAVideoRenderer* renderer, int y) {
 		_cleanRegister(glRenderer, i << 1, glRenderer->shadowRegs[i]);
 	}
 	glRenderer->regsDirty = 0;
+	glRenderer->lastY = y;
+
+	if (GBARegisterDISPCNTGetMode(glRenderer->dispcnt) != 0) {
+		if (glRenderer->firstAffine < 0) {
+			glRenderer->firstAffine = y;
+		}
+	} else {
+		glRenderer->firstAffine = -1;
+	}
 
 	glRenderer->winNHistory[0][y * 4 + 0] = glRenderer->winN[0].h.start + glRenderer->winN[0].offsetX;
 	glRenderer->winNHistory[0][y * 4 + 1] = glRenderer->winN[0].h.end + glRenderer->winN[0].offsetX;
@@ -1439,20 +1486,28 @@ void GBAVideoGLRendererDrawScanline(struct GBAVideoRenderer* renderer, int y) {
 	if (y == 0) {
 		glDisable(GL_SCISSOR_TEST);
 		glClearColor(0, 0, 0, 0);
-#ifdef GL_GLES_PROTOTYPES
+#ifdef BUILD_LIBRETRO_GL
+		glClearDepth(1);
+#elif defined(GL_GLES_PROTOTYPES)
 		glClearDepthf(1.f);
+#elif defined(USE_EPOXY)
+		if (glRenderer->isEs) {
+			glClearDepthf(1.f);
+		} else {
+			glClearDepth(1);
+		}
 #else
 		glClearDepth(1);
 #endif
 		glClearStencil(0);
 		glDepthMask(GL_TRUE);
 		glStencilMask(1);
-		glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_OBJ]);
+		glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->targets.fbo[GBA_GL_FBO_OBJ]);
 		glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
 		for (i = 0; i < 4; ++i) {
-			glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->bg[i].fbo);
+			glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->targets.bgFbo[i]);
 			glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
 			glClear(GL_COLOR_BUFFER_BIT);
 		}
@@ -1480,7 +1535,7 @@ void _drawScanlines(struct GBAVideoGLRenderer* glRenderer, int y) {
 
 	glViewport(0, 0, 1, GBA_VIDEO_VERTICAL_PIXELS);
 	glScissor(0, glRenderer->firstY, 1, y - glRenderer->firstY + 1);
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_BACKDROP]);
+	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->targets.fbo[GBA_GL_FBO_BACKDROP]);
 	glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
 	glClearBufferiv(GL_COLOR, 0, (GLint[]) { 32, glRenderer->target1Bd | (glRenderer->target2Bd * 2) | (glRenderer->blendEffect * 4), glRenderer->blda, 0 });
 	int i;
@@ -1600,14 +1655,26 @@ void GBAVideoGLRendererFinishFrame(struct GBAVideoRenderer* renderer) {
 void GBAVideoGLRendererGetPixels(struct GBAVideoRenderer* renderer, size_t* stride, const void** pixels) {
 	struct GBAVideoGLRenderer* glRenderer = (struct GBAVideoGLRenderer*) renderer;
 	*stride = GBA_VIDEO_HORIZONTAL_PIXELS * glRenderer->scale;
+	size_t pixelCount = *stride * GBA_VIDEO_VERTICAL_PIXELS * glRenderer->scale;
 	if (!glRenderer->temporaryBuffer) {
-		glRenderer->temporaryBuffer = anonymousMemoryMap(GBA_VIDEO_HORIZONTAL_PIXELS * GBA_VIDEO_VERTICAL_PIXELS * glRenderer->scale * glRenderer->scale * BYTES_PER_PIXEL);
+		glRenderer->temporaryBuffer = anonymousMemoryMap(pixelCount * sizeof(uint32_t));
+		if (!glRenderer->temporaryBuffer) {
+			*pixels = NULL;
+			return;
+		}
 	}
 	glFinish();
-	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->fbo[GBA_GL_FBO_OUTPUT]);
+	glBindFramebuffer(GL_FRAMEBUFFER, glRenderer->targets.fbo[GBA_GL_FBO_OUTPUT]);
 	glPixelStorei(GL_PACK_ROW_LENGTH, GBA_VIDEO_HORIZONTAL_PIXELS * glRenderer->scale);
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glReadPixels(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * glRenderer->scale, GBA_VIDEO_VERTICAL_PIXELS * glRenderer->scale, GL_RGBA, GL_UNSIGNED_BYTE, (void*) glRenderer->temporaryBuffer);
+#ifdef COLOR_16_BIT
+	const uint8_t* rgba = (const uint8_t*) glRenderer->temporaryBuffer;
+	mColor* native = (mColor*) glRenderer->temporaryBuffer;
+	for (size_t i = 0; i < pixelCount; ++i, rgba += 4) {
+		native[i] = M_RGB8_TO_NATIVE(rgba[0] | (rgba[1] << 8) | (rgba[2] << 16));
+	}
+#endif
 	*pixels = glRenderer->temporaryBuffer;
 }
 
@@ -1694,8 +1761,8 @@ static void GBAVideoGLRendererWriteBLDCNT(struct GBAVideoGLRenderer* renderer, u
 }
 
 void _finalizeLayers(struct GBAVideoGLRenderer* renderer) {
-	const GLuint* uniforms = renderer->finalizeShader.uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, renderer->fbo[GBA_GL_FBO_OUTPUT]);
+	const GLint* uniforms = renderer->finalizeShader.uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.fbo[GBA_GL_FBO_OUTPUT]);
 	if (renderer->outputTexDirty) {
 		_initFramebufferTexture(renderer->outputTex, GL_RGB, GL_COLOR_ATTACHMENT0, renderer->scale);
 		renderer->outputTexDirty = false;
@@ -1709,23 +1776,23 @@ void _finalizeLayers(struct GBAVideoGLRenderer* renderer) {
 		glUseProgram(renderer->finalizeShader.program);
 		glBindVertexArray(renderer->finalizeShader.vao);
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, renderer->layers[GBA_GL_TEX_WINDOW]);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.layers[GBA_GL_TEX_WINDOW]);
 		glActiveTexture(GL_TEXTURE0 + 1);
-		glBindTexture(GL_TEXTURE_2D, renderer->layers[GBA_GL_TEX_OBJ_COLOR]);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.layers[GBA_GL_TEX_OBJ_COLOR]);
 		glActiveTexture(GL_TEXTURE0 + 2);
-		glBindTexture(GL_TEXTURE_2D, renderer->layers[GBA_GL_TEX_OBJ_FLAGS]);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.layers[GBA_GL_TEX_OBJ_FLAGS]);
 		glActiveTexture(GL_TEXTURE0 + 3);
-		glBindTexture(GL_TEXTURE_2D, renderer->bg[0].tex);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.bgTex[0]);
 		glActiveTexture(GL_TEXTURE0 + 4);
-		glBindTexture(GL_TEXTURE_2D, renderer->bg[1].tex);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.bgTex[1]);
 		glActiveTexture(GL_TEXTURE0 + 5);
-		glBindTexture(GL_TEXTURE_2D, renderer->bg[2].tex);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.bgTex[2]);
 		glActiveTexture(GL_TEXTURE0 + 6);
-		glBindTexture(GL_TEXTURE_2D, renderer->bg[3].tex);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.bgTex[3]);
 		glActiveTexture(GL_TEXTURE0 + 7);
 		glBindTexture(GL_TEXTURE_2D, renderer->paletteTex);
 		glActiveTexture(GL_TEXTURE0 + 8);
-		glBindTexture(GL_TEXTURE_2D, renderer->layers[GBA_GL_TEX_BACKDROP]);
+		glBindTexture(GL_TEXTURE_2D, renderer->targets.layers[GBA_GL_TEX_BACKDROP]);
 
 		glUniform2i(uniforms[GBA_GL_VS_LOC], GBA_VIDEO_VERTICAL_PIXELS, 0);
 		glUniform2i(uniforms[GBA_GL_VS_MAXPOS], GBA_VIDEO_HORIZONTAL_PIXELS, GBA_VIDEO_VERTICAL_PIXELS);
@@ -1782,8 +1849,8 @@ void GBAVideoGLRendererDrawSprite(struct GBAVideoGLRenderer* renderer, struct GB
 	}
 
 	const struct GBAVideoGLShader* shader = &renderer->objShader[GBAObjAttributesAGet256Color(sprite->a)];
-	const GLuint* uniforms = shader->uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, renderer->fbo[GBA_GL_FBO_OBJ]);
+	const GLint* uniforms = shader->uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.fbo[GBA_GL_FBO_OBJ]);
 	glViewport(x * renderer->scale, spriteY * renderer->scale, totalWidth * renderer->scale, totalHeight * renderer->scale);
 	glScissor(x * renderer->scale, renderer->firstY * renderer->scale, totalWidth * renderer->scale, (y - renderer->firstY + 1) * renderer->scale);
 	glUseProgram(shader->program);
@@ -1874,8 +1941,8 @@ void GBAVideoGLRendererDrawSprite(struct GBAVideoGLRenderer* renderer, struct GB
 	glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
 }
 
-void _prepareBackground(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, const GLuint* uniforms) {
-	glBindFramebuffer(GL_FRAMEBUFFER, background->fbo);
+void _prepareBackground(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, const GLint* uniforms) {
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.bgFbo[background->index]);
 	glViewport(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, GBA_VIDEO_VERTICAL_PIXELS * renderer->scale);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, renderer->vramTex);
@@ -1883,7 +1950,7 @@ void _prepareBackground(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBa
 	glBindTexture(GL_TEXTURE_2D, renderer->paletteTex);
 	glUniform2i(uniforms[GBA_GL_VS_MAXPOS], GBA_VIDEO_HORIZONTAL_PIXELS, GBA_VIDEO_VERTICAL_PIXELS);
 	glUniform1i(uniforms[GBA_GL_BG_VRAM], 0);
-	glUniform1i(uniforms[GBA_GL_OBJ_PALETTE], 1);
+	glUniform1i(uniforms[GBA_GL_BG_PALETTE], 1);
 	if (background->mosaic) {
 		glUniform2i(uniforms[GBA_GL_BG_MOSAIC], GBAMosaicControlGetBgH(renderer->mosaic) + 1, GBAMosaicControlGetBgV(renderer->mosaic) + 1);
 	} else {
@@ -1894,7 +1961,7 @@ void _prepareBackground(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBa
 
 void GBAVideoGLRendererDrawBackgroundMode0(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->bgShader[background->multipalette ? 1 : 0];
-	const GLuint* uniforms = shader->uniforms;
+	const GLint* uniforms = shader->uniforms;
 	int firstY = renderer->firstY;
 	if (firstY < background->enabledAtY) {
 		firstY = background->enabledAtY;
@@ -1914,7 +1981,7 @@ void GBAVideoGLRendererDrawBackgroundMode0(struct GBAVideoGLRenderer* renderer, 
 	glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
 }
 
-void _prepareTransform(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, const GLuint* uniforms, int y) {
+void _prepareTransform(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, const GLint* uniforms, int y) {
 	int firstY = renderer->firstY;
 	if (firstY < background->enabledAtY) {
 		firstY = background->enabledAtY;
@@ -1929,7 +1996,7 @@ void _prepareTransform(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBac
 
 void GBAVideoGLRendererDrawBackgroundMode2(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->bgShader[background->overflow ? 2 : 3];
-	const GLuint* uniforms = shader->uniforms;
+	const GLint* uniforms = shader->uniforms;
 	int firstY = renderer->firstY;
 	if (firstY < background->enabledAtY) {
 		firstY = background->enabledAtY;
@@ -1948,8 +2015,8 @@ void GBAVideoGLRendererDrawBackgroundMode2(struct GBAVideoGLRenderer* renderer, 
 
 void GBAVideoGLRendererDrawBackgroundMode3(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->bgShader[5];
-	const GLuint* uniforms = shader->uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, background->fbo);
+	const GLint* uniforms = shader->uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.bgFbo[background->index]);
 	glViewport(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, GBA_VIDEO_VERTICAL_PIXELS * renderer->scale);
 	glUseProgram(shader->program);
 	glBindVertexArray(shader->vao);
@@ -1962,8 +2029,8 @@ void GBAVideoGLRendererDrawBackgroundMode3(struct GBAVideoGLRenderer* renderer, 
 
 void GBAVideoGLRendererDrawBackgroundMode4(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->bgShader[4];
-	const GLuint* uniforms = shader->uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, background->fbo);
+	const GLint* uniforms = shader->uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.bgFbo[background->index]);
 	glViewport(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, GBA_VIDEO_VERTICAL_PIXELS * renderer->scale);
 	glUseProgram(shader->program);
 	glBindVertexArray(shader->vao);
@@ -1976,8 +2043,8 @@ void GBAVideoGLRendererDrawBackgroundMode4(struct GBAVideoGLRenderer* renderer, 
 
 void GBAVideoGLRendererDrawBackgroundMode5(struct GBAVideoGLRenderer* renderer, struct GBAVideoGLBackground* background, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->bgShader[5];
-	const GLuint* uniforms = shader->uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, background->fbo);
+	const GLint* uniforms = shader->uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.bgFbo[background->index]);
 	glViewport(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, GBA_VIDEO_VERTICAL_PIXELS * renderer->scale);
 	glUseProgram(shader->program);
 	glBindVertexArray(shader->vao);
@@ -2114,8 +2181,8 @@ static void _detectCircle(struct GBAVideoGLRenderer* renderer, int y, int window
 
 void GBAVideoGLRendererDrawWindow(struct GBAVideoGLRenderer* renderer, int y) {
 	const struct GBAVideoGLShader* shader = &renderer->windowShader;
-	const GLuint* uniforms = shader->uniforms;
-	glBindFramebuffer(GL_FRAMEBUFFER, renderer->fbo[GBA_GL_FBO_WINDOW]);
+	const GLint* uniforms = shader->uniforms;
+	glBindFramebuffer(GL_FRAMEBUFFER, renderer->targets.fbo[GBA_GL_FBO_WINDOW]);
 	glViewport(0, 0, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, GBA_VIDEO_VERTICAL_PIXELS * renderer->scale);
 	glScissor(0, renderer->firstY * renderer->scale, GBA_VIDEO_HORIZONTAL_PIXELS * renderer->scale, renderer->scale * (y - renderer->firstY + 1));
 	glDrawBuffers(1, (GLenum[]) { GL_COLOR_ATTACHMENT0 });
@@ -2146,17 +2213,40 @@ void GBAVideoGLRendererDrawWindow(struct GBAVideoGLRenderer* renderer, int y) {
 	}
 }
 
+static void _setScale(struct GBAVideoGLRenderer* renderer, int scale) {
+	if (renderer->temporaryBuffer) {
+		mappedMemoryFree(renderer->temporaryBuffer, GBA_VIDEO_HORIZONTAL_PIXELS * GBA_VIDEO_VERTICAL_PIXELS * renderer->scale * renderer->scale * sizeof(uint32_t));
+		renderer->temporaryBuffer = NULL;
+	}
+	renderer->scale = scale;
+	renderer->outputTexDirty = false;
+	renderer->paletteDirty = true;
+}
+
 void GBAVideoGLRendererSetScale(struct GBAVideoGLRenderer* renderer, int scale) {
 	if (scale == renderer->scale) {
 		return;
 	}
-	if (renderer->temporaryBuffer) {
-		mappedMemoryFree(renderer->temporaryBuffer, GBA_VIDEO_HORIZONTAL_PIXELS * GBA_VIDEO_VERTICAL_PIXELS * renderer->scale * renderer->scale * BYTES_PER_PIXEL);
-		renderer->temporaryBuffer = NULL;
-	}
-	renderer->scale = scale;
-	_initFramebuffers(renderer);
-	renderer->paletteDirty = true;
+	_initFramebuffers(&renderer->targets, renderer->outputTex, scale);
+	_setScale(renderer, scale);
 }
+
+#ifdef BUILD_LIBRETRO_GL
+bool GBAVideoGLRendererResize(struct GBAVideoGLRenderer* renderer, int scale, GLuint texture) {
+	/* Keep the current attachments until the replacement framebuffers are ready. */
+	struct GBAVideoGLTargets targets = { 0 };
+	_createTargets(&targets);
+	_initFramebuffers(&targets, texture, scale);
+	if (!_targetsReady(&targets)) {
+		_deleteTargets(&targets);
+		return false;
+	}
+	_deleteTargets(&renderer->targets);
+	renderer->targets = targets;
+	renderer->outputTex = texture;
+	_setScale(renderer, scale);
+	return true;
+}
+#endif
 
 #endif
