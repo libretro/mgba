@@ -42,9 +42,6 @@ struct GBAVideoGLAffine {
 };
 
 struct GBAVideoGLBackground {
-	GLuint fbo;
-	GLuint tex;
-
 	unsigned index;
 	int enabledAtY;
 	unsigned priority;
@@ -140,6 +137,13 @@ struct GBAVideoGLShader {
 	GLint uniforms[GBA_GL_UNIFORM_MAX];
 };
 
+struct GBAVideoGLTargets {
+	GLuint fbo[GBA_GL_FBO_MAX];
+	GLuint layers[GBA_GL_TEX_MAX];
+	GLuint bgFbo[4];
+	GLuint bgTex[4];
+};
+
 struct GBAVideoGLRenderer {
 	struct GBAVideoRenderer d;
 
@@ -153,8 +157,7 @@ struct GBAVideoGLRenderer {
 	int16_t objOffsetX;
 	int16_t objOffsetY;
 
-	GLuint fbo[GBA_GL_FBO_MAX];
-	GLuint layers[GBA_GL_TEX_MAX];
+	struct GBAVideoGLTargets targets;
 	GLuint vbo;
 
 	GLuint outputTex;
@@ -220,7 +223,10 @@ void GBAVideoGLRendererCreate(struct GBAVideoGLRenderer* renderer);
 void GBAVideoGLRendererSetScale(struct GBAVideoGLRenderer* renderer, int scale);
 
 #ifdef BUILD_LIBRETRO_GL
+bool GBAVideoGLRendererResize(struct GBAVideoGLRenderer* renderer, int scale, GLuint texture);
 GLuint GBACoreGLFramebuffer(struct mCore* core);
+bool GBACoreGLFramePending(struct mCore* core);
+bool GBACoreGLResize(struct mCore* core, int scale, GLuint texture);
 void GBACoreGLContextLost(struct mCore* core);
 #endif
 

@@ -558,7 +558,21 @@ static void _GBACoreSetVideoGLTex(struct mCore* core, unsigned texid) {
 #ifdef BUILD_LIBRETRO_GL
 GLuint GBACoreGLFramebuffer(struct mCore* core) {
 	struct GBACore* gbacore = (struct GBACore*) core;
-	return gbacore->glRenderer.ready ? gbacore->glRenderer.fbo[GBA_GL_FBO_OUTPUT] : 0;
+	return gbacore->glRenderer.ready ? gbacore->glRenderer.targets.fbo[GBA_GL_FBO_OUTPUT] : 0;
+}
+
+bool GBACoreGLFramePending(struct mCore* core) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	return gbacore->glRenderer.lastY >= 0;
+}
+
+bool GBACoreGLResize(struct mCore* core, int scale, GLuint texture) {
+	struct GBACore* gbacore = (struct GBACore*) core;
+	if (!GBAVideoGLRendererResize(&gbacore->glRenderer, scale, texture)) {
+		return false;
+	}
+	mCoreConfigSetIntValue(&core->config, "videoScale", scale);
+	return true;
 }
 
 void GBACoreGLContextLost(struct mCore* core) {

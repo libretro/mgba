@@ -129,6 +129,7 @@ static bool useBitmasks = true;
 static bool envVarsUpdated;
 #ifdef BUILD_LIBRETRO_GL
 static unsigned reportedVideoScale;
+static bool optionsDisplayUpdated;
 #endif
 static int32_t tiltX = 0;
 static int32_t tiltY = 0;
@@ -1288,6 +1289,14 @@ unsigned retro_api_version(void) {
 	return RETRO_API_VERSION;
 }
 
+#ifdef BUILD_LIBRETRO_GL
+static bool RETRO_CALLCONV _updateOptionsDisplay(void) {
+	/* Reading a variable here can consume the frontend's update flag. */
+	optionsDisplayUpdated = true;
+	return LibretroGLUpdateOptionsDisplay(environCallback, false);
+}
+#endif
+
 void retro_set_environment(retro_environment_t env) {
 	environCallback = env;
 	libretroVFSInit(env);
@@ -1310,6 +1319,12 @@ void retro_set_environment(retro_environment_t env) {
 
 	bool categoriesSupported;
 	libretro_set_core_options(environCallback, &categoriesSupported);
+#ifdef BUILD_LIBRETRO_GL
+	optionsDisplayUpdated = false;
+	struct retro_core_options_update_display_callback display = { .callback = _updateOptionsDisplay };
+	environCallback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &display);
+	LibretroGLUpdateOptionsDisplay(environCallback, true);
+#endif
 }
 
 void retro_set_video_refresh(retro_video_refresh_t video) {
@@ -1541,8 +1556,17 @@ void retro_run(void) {
 	inputPollCallback();
 
 	bool updated = false;
-	if (environCallback(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+	bool variablesChanged = environCallback(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated;
+#ifdef BUILD_LIBRETRO_GL
+	variablesChanged |= optionsDisplayUpdated;
+	optionsDisplayUpdated = false;
+#endif
+	if (variablesChanged) {
 		envVarsUpdated = true;
+#ifdef BUILD_LIBRETRO_GL
+		LibretroGLUpdateScale(environCallback);
+		LibretroGLUpdateOptionsDisplay(environCallback, false);
+#endif
 
 		struct retro_variable var = {
 			.key = "mgba_allow_opposing_directions",
@@ -1686,7 +1710,7 @@ void retro_run(void) {
 	}
 
 #ifdef BUILD_LIBRETRO_GL
-	bool hardwareFrame = LibretroGLPrepare();
+	bool hardwareFrame = LibretroGLPrepare(environCallback, skipFrame);
 	unsigned videoScale = core->videoScale(core);
 	if (videoScale != reportedVideoScale) {
 		struct retro_system_av_info info;
@@ -2133,6 +2157,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 #ifdef BUILD_LIBRETRO_GL
 	reportedVideoScale = 1;
 	LibretroGLLoad(core, environCallback, logCallback);
+	LibretroGLUpdateOptionsDisplay(environCallback, false);
 #endif
 	return true;
 }

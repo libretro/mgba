@@ -175,14 +175,29 @@ struct retro_core_option_v2_definition option_defs_us[] = {
    },
 #ifdef BUILD_LIBRETRO_GL
    {
-      "mgba_gba_resolution",
-      "GBA Internal Resolution (Restart)",
+      "mgba_gba_renderer",
+      "GBA Renderer",
       NULL,
-      "Higher resolutions improve the detail of rotated and scaled GBA graphics. 2x and higher require OpenGL 3.3 or OpenGL ES 3.0. Reload content to apply. Color correction and interframe blending apply to software rendering.",
+      "Select the GBA renderer when content loads. Auto uses software at 1x and OpenGL above 1x. Select OpenGL to render at 1x on the GPU.",
       NULL,
       "video",
       {
-         { "1",  "1x (Software)" },
+         { "auto",     "Auto" },
+         { "software", "Software" },
+         { "opengl",   "OpenGL" },
+         { NULL, NULL },
+      },
+      "auto"
+   },
+   {
+      "mgba_gba_resolution",
+      "GBA Internal Resolution",
+      NULL,
+      "Change resolution while using the OpenGL renderer. Higher resolutions improve rotated and scaled GBA graphics. OpenGL requires GL 3.3 or GLES 3.0. Color correction and interframe blending apply to software rendering.",
+      NULL,
+      "video",
+      {
+         { "1",  "1x (240x160)" },
          { "2",  "2x (480x320)" },
          { "3",  "3x (720x480)" },
          { "4",  "4x (960x640)" },

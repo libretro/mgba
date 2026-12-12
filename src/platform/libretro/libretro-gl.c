@@ -9,12 +9,20 @@
 
 #define LIBRETRO_GL_MAX_SCALE 16
 
+enum GbaRenderer {
+	GBA_RENDERER_AUTO,
+	GBA_RENDERER_SOFTWARE,
+	GBA_RENDERER_OPENGL
+};
+
 struct LibretroGLFunctions libretroGL;
 
 static struct retro_hw_render_callback hw;
 static struct mCore* gbaCore;
 static retro_log_printf_t logMessage;
 static unsigned scale;
+static unsigned maxScale;
+static unsigned pendingScale;
 static GLuint outputTexture;
 static GLuint outputFramebuffer;
 static bool contextPending;
@@ -69,18 +77,53 @@ static bool _requestContext(retro_environment_t environment, enum retro_hw_conte
 	return environment(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw);
 }
 
+static enum GbaRenderer _readRenderer(retro_environment_t environment) {
+	struct retro_variable variable = { .key = "mgba_gba_renderer" };
+	if (environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) && variable.value) {
+		if (!strcmp(variable.value, "software")) {
+			return GBA_RENDERER_SOFTWARE;
+		}
+		if (!strcmp(variable.value, "opengl")) {
+			return GBA_RENDERER_OPENGL;
+		}
+	}
+	return GBA_RENDERER_AUTO;
+}
+
+static unsigned _readScale(retro_environment_t environment) {
+	struct retro_variable variable = { .key = "mgba_gba_resolution" };
+	if (!environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) || !variable.value) {
+		return 0;
+	}
+	char* end;
+	long requested = strtol(variable.value, &end, 10);
+	if (end == variable.value || *end || requested < 1 || requested > LIBRETRO_GL_MAX_SCALE) {
+		return 0;
+	}
+	return requested;
+}
+
+bool LibretroGLUpdateOptionsDisplay(retro_environment_t environment, bool force) {
+	static bool resolutionVisible = true;
+	struct retro_core_option_display display = {
+		.key = "mgba_gba_resolution",
+		.visible = maxScale || _readRenderer(environment) != GBA_RENDERER_SOFTWARE,
+	};
+	if ((!force && display.visible == resolutionVisible) || !environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) {
+		return false;
+	}
+	resolutionVisible = display.visible;
+	return true;
+}
+
 void LibretroGLLoad(struct mCore* core, retro_environment_t environment, retro_log_printf_t logger) {
 	if (core->platform(core) != mPLATFORM_GBA) {
 		return;
 	}
 
-	struct retro_variable variable = { .key = "mgba_gba_resolution" };
-	if (!environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) || !variable.value) {
-		return;
-	}
-	char* end;
-	long requested = strtol(variable.value, &end, 10);
-	if (end == variable.value || *end || requested < 2 || requested > LIBRETRO_GL_MAX_SCALE) {
+	enum GbaRenderer renderer = _readRenderer(environment);
+	unsigned requested = _readScale(environment);
+	if (renderer == GBA_RENDERER_SOFTWARE || (renderer == GBA_RENDERER_AUTO && requested < 2)) {
 		return;
 	}
 
@@ -116,18 +159,27 @@ void LibretroGLLoad(struct mCore* core, retro_environment_t environment, retro_l
 
 	gbaCore = core;
 	logMessage = logger;
-	scale = requested;
+	scale = requested ? requested : 1;
+	maxScale = scale;
 }
 
 void LibretroGLUnload(void) {
 	_contextDestroy();
 	scale = 0;
+	maxScale = 0;
+	pendingScale = 0;
 	gbaCore = NULL;
 	logMessage = NULL;
 }
 
 unsigned LibretroGLMaxScale(void) {
-	return scale ? scale : 1;
+	return maxScale ? maxScale : 1;
+}
+
+void LibretroGLUpdateScale(retro_environment_t environment) {
+	if (maxScale) {
+		pendingScale = _readScale(environment);
+	}
 }
 
 static bool _loadFunctions(void) {
@@ -190,17 +242,18 @@ static void _prepareGLState(void) {
 	glActiveTexture(GL_TEXTURE0);
 }
 
-static bool _createRenderer(void) {
-	if (!_loadFunctions()) {
-		return false;
-	}
+static bool _supportsScale(unsigned targetScale) {
 	GLint maxTexture = 0;
 	GLint maxViewport[2] = { 0, 0 };
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
 	glGetIntegerv(GL_MAX_VIEWPORT_DIMS, maxViewport);
-	int width = GBA_VIDEO_HORIZONTAL_PIXELS * scale;
-	int height = GBA_VIDEO_VERTICAL_PIXELS * scale;
-	if (maxTexture < width || maxTexture < height || maxViewport[0] < width || maxViewport[1] < height) {
+	int width = GBA_VIDEO_HORIZONTAL_PIXELS * targetScale;
+	int height = GBA_VIDEO_VERTICAL_PIXELS * targetScale;
+	return maxTexture >= width && maxTexture >= height && maxViewport[0] >= width && maxViewport[1] >= height;
+}
+
+static bool _createRenderer(unsigned targetScale) {
+	if (!_loadFunctions() || !_supportsScale(targetScale)) {
 		return false;
 	}
 
@@ -210,7 +263,7 @@ static bool _createRenderer(void) {
 		return false;
 	}
 	gbaCore->setVideoGLTex(gbaCore, outputTexture);
-	mCoreConfigSetIntValue(&gbaCore->config, "videoScale", scale);
+	mCoreConfigSetIntValue(&gbaCore->config, "videoScale", targetScale);
 	mCoreConfigSetIntValue(&gbaCore->config, "hwaccelVideo", 1);
 	gbaCore->reloadConfigOption(gbaCore, "hwaccelVideo", NULL);
 	outputFramebuffer = GBACoreGLFramebuffer(gbaCore);
@@ -221,14 +274,68 @@ static bool _createRenderer(void) {
 	return true;
 }
 
-bool LibretroGLPrepare(void) {
+static bool _applyScale(retro_environment_t environment, unsigned requested) {
+	if (!_supportsScale(requested)) {
+		return false;
+	}
+	if (requested > maxScale) {
+		struct retro_system_av_info info;
+		retro_get_system_av_info(&info);
+		info.geometry.max_width = GBA_VIDEO_HORIZONTAL_PIXELS * requested;
+		info.geometry.max_height = GBA_VIDEO_VERTICAL_PIXELS * requested;
+		/* This call can synchronously replace the context. Keep the last
+		 * working scale until the new renderer or attachments are ready. */
+		if (!environment(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info)) {
+			return false;
+		}
+		maxScale = requested;
+		if (contextPending) {
+			contextPending = false;
+			if (!_createRenderer(requested)) {
+				_createRenderer(scale);
+				return false;
+			}
+			scale = requested;
+			return true;
+		}
+		if (!outputFramebuffer) {
+			pendingScale = requested;
+			return true;
+		}
+	}
+
+	_prepareGLState();
+	GLuint texture = 0;
+	glGenTextures(1, &texture);
+	if (!texture || !GBACoreGLResize(gbaCore, requested, texture)) {
+		glDeleteTextures(1, &texture);
+		return false;
+	}
+	glDeleteTextures(1, &outputTexture);
+	outputTexture = texture;
+	outputFramebuffer = GBACoreGLFramebuffer(gbaCore);
+	scale = requested;
+	return true;
+}
+
+bool LibretroGLPrepare(retro_environment_t environment, bool skipFrame) {
+	if (skipFrame) {
+		return outputFramebuffer != 0;
+	}
 	if (contextPending && scale) {
 		contextPending = false;
-		if (!_createRenderer() && logMessage) {
+		if (!_createRenderer(scale) && logMessage) {
 			logMessage(RETRO_LOG_WARN, "Could not initialize the GBA OpenGL renderer. Using software rendering.\n");
 		}
 	} else if (outputFramebuffer) {
 		_prepareGLState();
+	}
+	if (outputFramebuffer && pendingScale && !GBACoreGLFramePending(gbaCore)) {
+		unsigned requested = pendingScale;
+		pendingScale = 0;
+		if (requested != scale && !_applyScale(environment, requested) && logMessage) {
+			logMessage(RETRO_LOG_WARN, "Could not change the GBA OpenGL resolution to %ux.\n", requested);
+		}
 	}
 	return outputFramebuffer != 0;
 }

@@ -11,7 +11,9 @@ struct mCore;
 void LibretroGLLoad(struct mCore*, retro_environment_t, retro_log_printf_t);
 void LibretroGLUnload(void);
 unsigned LibretroGLMaxScale(void);
-bool LibretroGLPrepare(void);
+bool LibretroGLUpdateOptionsDisplay(retro_environment_t, bool force);
+void LibretroGLUpdateScale(retro_environment_t);
+bool LibretroGLPrepare(retro_environment_t, bool skipFrame);
 bool LibretroGLPresent(unsigned width, unsigned height);
 
 #endif
