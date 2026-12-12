@@ -28,6 +28,9 @@
 #include <mgba-util/memory.h>
 #include <mgba-util/vfs.h>
 #include "libretro-vfs.h"
+#ifdef BUILD_LIBRETRO_GL
+#include "libretro-gl.h"
+#endif
 
 #ifndef __LIBRETRO__
 #error "Can't compile the libretro core as anything other than libretro."
@@ -124,6 +127,9 @@ static bool updateAudioRate;
 static bool deferredSetup = false;
 static bool useBitmasks = true;
 static bool envVarsUpdated;
+#ifdef BUILD_LIBRETRO_GL
+static unsigned reportedVideoScale;
+#endif
 static int32_t tiltX = 0;
 static int32_t tiltY = 0;
 static int32_t gyroZ = 0;
@@ -1352,6 +1358,10 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 	core->baseVideoSize(core, &width, &height);
 	info->geometry.max_width = width;
 	info->geometry.max_height = height;
+#ifdef BUILD_LIBRETRO_GL
+	info->geometry.max_width *= LibretroGLMaxScale();
+	info->geometry.max_height *= LibretroGLMaxScale();
+#endif
 
 	info->timing.fps = core->frequency(core) / (float) core->frameCycles(core);
 
@@ -1466,23 +1476,10 @@ void retro_init(void) {
 }
 
 void retro_deinit(void) {
-	if (outputBuffer) {
-#ifdef _3DS
-		linearFree(outputBuffer);
-#else
-		free(outputBuffer);
-#endif
-		outputBuffer = NULL;
-	}
+	retro_unload_game();
 #if defined(COLOR_16_BIT) && defined(COLOR_5_6_5)
 	_deinitPostProcessing();
 #endif
-
-	if (audioSampleBuffer) {
-		free(audioSampleBuffer);
-		audioSampleBuffer = NULL;
-	}
-	audioSampleBufferSize = 0;
 
 	if (sensorStateCallback) {
 		sensorStateCallback(0, RETRO_SENSOR_ACCELEROMETER_DISABLE, EVENT_RATE);
@@ -1669,6 +1666,16 @@ void retro_run(void) {
       updateAudioLatency = false;
    }
 
+#ifdef BUILD_LIBRETRO_GL
+	bool hardwareFrame = LibretroGLPrepare();
+	unsigned videoScale = core->videoScale(core);
+	if (videoScale != reportedVideoScale) {
+		struct retro_system_av_info info;
+		retro_get_system_av_info(&info);
+		environCallback(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
+		reportedVideoScale = videoScale;
+	}
+#endif
 	core->runFrame(core);
 	unsigned width, height;
 	core->currentVideoSize(core, &width, &height);
@@ -1692,6 +1699,12 @@ void retro_run(void) {
 		}
 	}
 
+#ifdef BUILD_LIBRETRO_GL
+	if (hardwareFrame) {
+		bool presented = !skipFrame && LibretroGLPresent(width, height);
+		videoCallback(presented ? RETRO_HW_FRAME_BUFFER_VALID : NULL, width, height, 0);
+	} else
+#endif
 	if (!skipFrame) {
 #if defined(COLOR_16_BIT) && defined(COLOR_5_6_5)
 		if (videoPostProcess) {
@@ -2117,6 +2130,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 #endif
 
+#ifdef BUILD_LIBRETRO_GL
+	reportedVideoScale = 1;
+	LibretroGLLoad(core, environCallback, logCallback);
+#endif
 	return true;
 }
 
@@ -2124,8 +2141,22 @@ void retro_unload_game(void) {
 	if (!core) {
 		return;
 	}
+#ifdef BUILD_LIBRETRO_GL
+	LibretroGLUnload();
+#endif
 	mCoreConfigDeinit(&core->config);
 	core->deinit(core);
+	core = NULL;
+	deferredSetup = false;
+#ifdef _3DS
+	linearFree(outputBuffer);
+#else
+	free(outputBuffer);
+#endif
+	outputBuffer = NULL;
+	free(audioSampleBuffer);
+	audioSampleBuffer = NULL;
+	audioSampleBufferSize = 0;
 	mappedMemoryFree(data, dataSize);
 	data = 0;
 	mappedMemoryFree(savedata, GBA_SIZE_FLASH1M);

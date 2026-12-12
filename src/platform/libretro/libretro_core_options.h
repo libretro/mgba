@@ -173,6 +173,36 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "ON"
    },
+#ifdef BUILD_LIBRETRO_GL
+   {
+      "mgba_gba_resolution",
+      "GBA Internal Resolution (Restart)",
+      NULL,
+      "Higher resolutions improve the detail of rotated and scaled GBA graphics. 2x and higher require OpenGL 3.3 or OpenGL ES 3.0. Reload content to apply. Color correction and interframe blending apply to software rendering.",
+      NULL,
+      "video",
+      {
+         { "1",  "1x (Software)" },
+         { "2",  "2x (480x320)" },
+         { "3",  "3x (720x480)" },
+         { "4",  "4x (960x640)" },
+         { "5",  "5x (1200x800)" },
+         { "6",  "6x (1440x960)" },
+         { "7",  "7x (1680x1120)" },
+         { "8",  "8x (1920x1280)" },
+         { "9",  "9x (2160x1440)" },
+         { "10", "10x (2400x1600)" },
+         { "11", "11x (2640x1760)" },
+         { "12", "12x (2880x1920)" },
+         { "13", "13x (3120x2080)" },
+         { "14", "14x (3360x2240)" },
+         { "15", "15x (3600x2400)" },
+         { "16", "16x (3840x2560)" },
+         { NULL, NULL },
+      },
+      "1"
+   },
+#endif
 #if defined(COLOR_16_BIT) && defined(COLOR_5_6_5)
    {
       "mgba_color_correction",

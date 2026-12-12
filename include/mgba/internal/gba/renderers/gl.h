@@ -18,7 +18,9 @@ CXX_GUARD_START
 
 #ifdef BUILD_GLES3
 
-#ifdef USE_EPOXY
+#ifdef BUILD_LIBRETRO_GL
+#include "libretro-gl-functions.h"
+#elif defined(USE_EPOXY)
 #include <epoxy/gl.h>
 #elif defined(__APPLE__)
 #include <OpenGL/gl3.h>
@@ -157,6 +159,11 @@ struct GBAVideoGLRenderer {
 
 	GLuint outputTex;
 	bool outputTexDirty;
+	bool isEs;
+#ifdef BUILD_LIBRETRO_GL
+	bool contextLost;
+	bool ready;
+#endif
 
 	GLuint paletteTex;
 	uint16_t shadowPalette[GBA_VIDEO_VERTICAL_PIXELS][512];
@@ -211,6 +218,11 @@ struct GBAVideoGLRenderer {
 
 void GBAVideoGLRendererCreate(struct GBAVideoGLRenderer* renderer);
 void GBAVideoGLRendererSetScale(struct GBAVideoGLRenderer* renderer, int scale);
+
+#ifdef BUILD_LIBRETRO_GL
+GLuint GBACoreGLFramebuffer(struct mCore* core);
+void GBACoreGLContextLost(struct mCore* core);
+#endif
 
 #endif
 
