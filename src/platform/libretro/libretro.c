@@ -1666,22 +1666,8 @@ void retro_run(void) {
       updateAudioLatency = false;
    }
 
-#ifdef BUILD_LIBRETRO_GL
-	bool hardwareFrame = LibretroGLPrepare();
-	unsigned videoScale = core->videoScale(core);
-	if (videoScale != reportedVideoScale) {
-		struct retro_system_av_info info;
-		retro_get_system_av_info(&info);
-		environCallback(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
-		reportedVideoScale = videoScale;
-	}
-#endif
-	core->runFrame(core);
-	unsigned width, height;
-	core->currentVideoSize(core, &width, &height);
-
-	/* If using 'Fixed Interval' frameskipping, check
-	 * whether a frame is currently available  */
+	/* The PPU advances this counter at the end of the frame. Read the
+	 * counter for the frame about to run before it advances. */
 	if (frameskipType == 3) {
 		switch (core->platform(core)) {
 	#ifdef M_CORE_GBA
@@ -1698,6 +1684,20 @@ void retro_run(void) {
 			break;
 		}
 	}
+
+#ifdef BUILD_LIBRETRO_GL
+	bool hardwareFrame = LibretroGLPrepare();
+	unsigned videoScale = core->videoScale(core);
+	if (videoScale != reportedVideoScale) {
+		struct retro_system_av_info info;
+		retro_get_system_av_info(&info);
+		environCallback(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
+		reportedVideoScale = videoScale;
+	}
+#endif
+	core->runFrame(core);
+	unsigned width, height;
+	core->currentVideoSize(core, &width, &height);
 
 #ifdef BUILD_LIBRETRO_GL
 	if (hardwareFrame) {
