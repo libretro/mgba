@@ -47,6 +47,7 @@ FS_Archive sdmcArchive;
 #include "sio_netlink.h"
 #include "gb_link_ports.h"
 #include "gb_sio_netlink.h"
+#include "gb_ir_netlink.h"
 #include "libretro_core_options.h"
 
 #define GBA_AUDIO_CHUNK_FRAMES 1024
@@ -110,14 +111,17 @@ static bool netlinkAttached = false;
 
 #ifdef M_CORE_GB
 static const struct retro_link_port_info gbLinkPortInfo[] = {
-	{ 0, RETRO_LINK_PROTOCOL_GB_SIO, "Link cable", GB_LINK_CLOCK_RATE, 2, 0, 0 }
+	{ 0, RETRO_LINK_PROTOCOL_GB_SIO, "Link cable", GB_LINK_CLOCK_RATE, 2, 0, 0 },
+	{ 1, RETRO_LINK_PROTOCOL_GBC_IR, "Infrared port", GB_LINK_CLOCK_RATE, 0, 0, 0 }
 };
 static const struct retro_link_port_info* const gbLinkPortList[] = {
-	&gbLinkPortInfo[0], NULL
+	&gbLinkPortInfo[0], &gbLinkPortInfo[1], NULL
 };
 static struct GBLinkPorts gbLinkPorts;
 static struct GBSIONetlink gbNetlink;
 static bool gbNetlinkAttached = false;
+static struct GBIRNetlink gbIrNetlink;
+static bool gbIrNetlinkAttached = false;
 #endif
 
 /* While a port is attached, each retro_run covers a fixed span and ends by
@@ -1476,7 +1480,7 @@ static struct GBAudio* _psg(void) {
 static size_t _linkedDriverSize(void) {
 #ifdef M_CORE_GB
 	if (_gbLinked()) {
-		return GB_LINK_PORTS_STATE_SIZE + 1 + GBSIONetlinkStateSize();
+		return GB_LINK_PORTS_STATE_SIZE + 1 + GBSIONetlinkStateSize() + 1 + GBIRNetlinkStateSize();
 	}
 #endif
 	return 0;
@@ -1523,6 +1527,11 @@ static void _saveLinkedRecord(uint8_t* record) {
 			GBSIONetlinkSave(&gbNetlink, p);
 		}
 		p += GBSIONetlinkStateSize();
+		*p++ = GBIRNetlinkAttached(&gbIrNetlink);
+		if (GBIRNetlinkAttached(&gbIrNetlink)) {
+			GBIRNetlinkSave(&gbIrNetlink, p);
+		}
+		p += GBIRNetlinkStateSize();
 	}
 #endif
 	mAudioBufferDump(buffer, (int16_t*) p, mAudioBufferAvailable(buffer), 0);
@@ -1594,6 +1603,14 @@ static void _loadLinkedRecord(const uint8_t* record) {
 			}
 		}
 		p += 1 + GBSIONetlinkStateSize();
+		if (GBIRNetlinkAttached(&gbIrNetlink)) {
+			if (p[0]) {
+				GBIRNetlinkLoad(&gbIrNetlink, p + 1);
+			} else {
+				GBIRNetlinkForget(&gbIrNetlink);
+			}
+		}
+		p += 1 + GBIRNetlinkStateSize();
 	}
 #endif
 	mAudioBufferClear(buffer);
@@ -1616,6 +1633,9 @@ static void _forgetLinkedRecord(void) {
 		GBLinkPortsRestart(&gbLinkPorts);
 		if (GBSIONetlinkAttached(&gbNetlink)) {
 			GBSIONetlinkForget(&gbNetlink);
+		}
+		if (GBIRNetlinkAttached(&gbIrNetlink)) {
+			GBIRNetlinkForget(&gbIrNetlink);
 		}
 	}
 #endif
@@ -2521,6 +2541,15 @@ bool retro_load_game(const struct retro_game_info* game) {
 			biosName = "gb_bios.bin";
 			break;
 		}
+
+		/* Infrared, on a port of its own once the model is known: only a Game
+		 * Boy Color joins it to a bus. */
+		if (linkInterface) {
+			GBIRNetlinkCreate(&gbIrNetlink, linkInterface, 1);
+			GBLinkPortsAdd(&gbLinkPorts, &gbIrNetlink.port);
+			GBSetInfraredDriver(gb, &gbIrNetlink.d);
+			gbIrNetlinkAttached = true;
+		}
 	}
 #endif
 
@@ -2583,6 +2612,10 @@ void retro_unload_game(void) {
 	if (gbNetlinkAttached) {
 		GBSIONetlinkDestroy(&gbNetlink);
 		gbNetlinkAttached = false;
+	}
+	if (gbIrNetlinkAttached) {
+		GBIRNetlinkDestroy(&gbIrNetlink);
+		gbIrNetlinkAttached = false;
 	}
 #endif
 	mCoreConfigDeinit(&core->config);
