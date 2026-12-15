@@ -25,6 +25,7 @@
 #include <mgba/gba/interface.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/io.h>
+#include <mgba/internal/gba/serialize.h>
 #endif
 #include <mgba-util/memory.h>
 #include <mgba-util/vfs.h>
@@ -43,6 +44,7 @@ FS_Archive sdmcArchive;
 #include <switch.h>
 #endif
 
+#include "sio_netlink.h"
 #include "gb_link_ports.h"
 #include "gb_sio_netlink.h"
 #include "libretro_core_options.h"
@@ -94,6 +96,17 @@ static struct LibretroAudioConverter audioConverter;
  * Non-NULL only means the frontend supports links. */
 static const struct retro_link_interface* linkInterface = NULL;
 static struct retro_link_interface linkStore;
+
+#ifdef M_CORE_GBA
+static const struct retro_link_port_info gbaLinkPortInfo[] = {
+	{ 0, RETRO_LINK_PROTOCOL_GBA_SIO, "Link cable", 16777216, 4, 0, 0 }
+};
+static const struct retro_link_port_info* const gbaLinkPortList[] = {
+	&gbaLinkPortInfo[0], NULL
+};
+static struct GBASIONetlink netlink;
+static bool netlinkAttached = false;
+#endif
 
 #ifdef M_CORE_GB
 static const struct retro_link_port_info gbLinkPortInfo[] = {
@@ -1330,8 +1343,16 @@ static bool _gbLinked(void) {
 #endif
 }
 
+static bool _gbaLinked(void) {
+#ifdef M_CORE_GBA
+	return core->platform(core) == mPLATFORM_GBA && netlinkAttached && GBASIONetlinkAttached(&netlink);
+#else
+	return false;
+#endif
+}
+
 static bool _linked(void) {
-	return shownBuffer && _gbLinked();
+	return shownBuffer && (_gbLinked() || _gbaLinked());
 }
 
 static void _linkedFrameEnded(void* context) {
@@ -1585,6 +1606,11 @@ static void _loadLinkedRecord(const uint8_t* record) {
 /* A state without the record: the link keeps its ticks and forgets its peers,
  * and the pictures go black with no audio carried. */
 static void _forgetLinkedRecord(void) {
+#ifdef M_CORE_GBA
+	if (_gbaLinked()) {
+		GBASIONetlinkForget(&netlink);
+	}
+#endif
 #ifdef M_CORE_GB
 	if (_gbLinked()) {
 		GBLinkPortsRestart(&gbLinkPorts);
@@ -1624,6 +1650,13 @@ void retro_set_environment(retro_environment_t env) {
 
 	bool categoriesSupported;
 	libretro_set_core_options(environCallback, &categoriesSupported);
+
+#ifdef M_CORE_GBA
+	/* With no cartridge a GBA boots its BIOS and waits for a multiboot
+	 * program on the link port. */
+	bool noGame = true;
+	environCallback(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
+#endif
 }
 
 void retro_set_video_refresh(retro_video_refresh_t video) {
@@ -1989,6 +2022,20 @@ void retro_run(void) {
       updateAudioLatency = false;
    }
 
+#ifdef M_CORE_GBA
+	if (_gbaLinked()) {
+		/* A fixed span of 280896 cycles, ended by emulated time. */
+		if (GBASIONetlinkInAdvance(&netlink)) {
+			GBASIONetlinkFrameResume(&netlink);
+		} else {
+			GBASIONetlinkFrameStart(&netlink);
+		}
+		while (!GBASIONetlinkFrameDone(&netlink)) {
+			core->runLoop(core);
+		}
+		GBASIONetlinkFrameEnd(&netlink);
+	} else
+#endif
 #ifdef M_CORE_GB
 	if (_gbLinked()) {
 		/* A fixed span, ended by emulated time. */
@@ -2310,13 +2357,21 @@ error:
 #endif
 
 bool retro_load_game(const struct retro_game_info* game) {
-	struct VFile* rom;
+	struct VFile* rom = NULL;
 
-	if (!game) {
+	if (!game || (!game->data && !game->path)) {
+#ifdef M_CORE_GBA
+		/* No cartridge: a GBA, which boots its BIOS. */
+		core = GBACoreCreate();
+		if (!core) {
+			return false;
+		}
+		data = NULL;
+		dataSize = 0;
+#else
 		return false;
-	}
-
-	if (game->data) {
+#endif
+	} else if (game->data) {
 		data = anonymousMemoryMap(game->size);
 		dataSize = game->size;
 		memcpy(data, game->data, game->size);
@@ -2334,15 +2389,16 @@ bool retro_load_game(const struct retro_game_info* game) {
 #endif
 #endif
 	}
-	if (!rom) {
-		return false;
-	}
-
-	core = mCoreFindVF(rom);
 	if (!core) {
-		rom->close(rom);
-		mappedMemoryFree(data, game->size);
-		return false;
+		if (!rom) {
+			return false;
+		}
+		core = mCoreFindVF(rom);
+		if (!core) {
+			rom->close(rom);
+			mappedMemoryFree(data, game->size);
+			return false;
+		}
 	}
 	mCoreInitConfig(core, NULL);
 	core->init(core);
@@ -2368,6 +2424,15 @@ bool retro_load_game(const struct retro_game_info* game) {
 		audioConverterReset(&audioConverter, core->audioSampleRate(core));
 		audioSampleBufferSize = GBA_AUDIO_CHUNK_FRAMES * 2 * 2;
 		audioSampleBuffer = malloc(audioSampleBufferSize * sizeof(int16_t));
+
+		/* A linked GBA may be saved inside an advance: its driver keeps the
+		 * advance in its block of the state. */
+		_getLinkInterface(gbaLinkPortList, RETRO_LINK_SAVE_IN_ADVANCE);
+		if (linkInterface && _linkWanted()) {
+			GBASIONetlinkCreate(&netlink, linkInterface, 0);
+			GBASIOSetDriver(&((struct GBA*) core->board)->sio, &netlink.d);
+			netlinkAttached = true;
+		}
 	} else
 	#endif
 	{
@@ -2404,7 +2469,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	memset(savedata, 0xFF, GBA_SIZE_FLASH1M);
 
 	_reloadSettings();
-	core->loadROM(core, rom);
+	if (rom) {
+		core->loadROM(core, rom);
+	}
 	deferredSetup = true;
 
 	const char* sysDir = 0;
@@ -2457,18 +2524,40 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 #endif
 
+	bool haveBios = false;
 #ifdef ENABLE_VFS
-	if (core->opts.useBios && sysDir && biosName) {
+	if (sysDir && biosName) {
 		snprintf(biosPath, sizeof(biosPath), "%s%s%s", sysDir, PATH_SEP, biosName);
 		struct VFile* bios = VFileOpen(biosPath, O_RDONLY);
 		if (bios) {
-			core->loadBIOS(core, bios, 0);
+			/* With no cartridge the BIOS is all there is to run. */
+			if (core->opts.useBios || !rom) {
+				core->loadBIOS(core, bios, 0);
+				haveBios = true;
+			} else {
+				bios->close(bios);
+			}
 		}
 	}
 #endif
 
+	if (!rom && !haveBios) {
+		mLOG(GBA_SIO, WARN, "No cartridge and no BIOS: put %s in the system directory", biosName);
+		if (netlinkAttached) {
+			GBASIONetlinkDestroy(&netlink);
+			netlinkAttached = false;
+		}
+		mCoreConfigDeinit(&core->config);
+		core->deinit(core);
+		core = NULL;
+		mappedMemoryFree(savedata, GBA_SIZE_FLASH1M);
+		savedata = 0;
+		deferredSetup = false;
+		return false;
+	}
+
 	/* Every port attaches here, so the deferred reset only re-initializes. */
-	if (_gbLinked()) {
+	if (_gbLinked() || _gbaLinked()) {
 		shownBuffer = malloc(VIDEO_BUFF_SIZE);
 		memset(shownBuffer, 0xFF, VIDEO_BUFF_SIZE);
 		memset(&linkedCallbacks, 0, sizeof(linkedCallbacks));
@@ -2484,6 +2573,12 @@ void retro_unload_game(void) {
 		return;
 	}
 	/* Off the bus before the core goes away. */
+#ifdef M_CORE_GBA
+	if (netlinkAttached) {
+		GBASIONetlinkDestroy(&netlink);
+		netlinkAttached = false;
+	}
+#endif
 #ifdef M_CORE_GB
 	if (gbNetlinkAttached) {
 		GBSIONetlinkDestroy(&gbNetlink);
@@ -2547,14 +2642,45 @@ bool retro_unserialize(const void* data, size_t size) {
 	size_t recordSize = _findLinkedRecord(data, size);
 	const uint8_t* record = (const uint8_t*) data + size - recordSize;
 	bool linked = _linked();
+	bool driverBlock = false;
 	/* A record this core cannot take is refused before anything is loaded. */
 	if (linked && recordSize && !_linkedRecordValid(record, recordSize)) {
 		return false;
 	}
 	struct VFile* vfm = VFileFromConstMemory(data, size - recordSize);
+#ifdef M_CORE_GBA
+	/* And so is a link driver block it cannot take. */
+	if (linked && _gbaLinked()) {
+		struct mStateExtdata extdata;
+		struct mStateExtdataItem item;
+		bool valid = true;
+		mStateExtdataInit(&extdata);
+		if (mCoreExtractExtdata(core, vfm, &extdata) &&
+		    mStateExtdataGet(&extdata, EXTDATA_SUBSYSTEM_START + GBA_SUBSYSTEM_SIO_DRIVER, &item) &&
+		    item.data && (size_t) item.size > sizeof(uint32_t)) {
+			uint32_t type;
+			LOAD_32LE(type, 0, item.data);
+			if (type == GBA_NETLINK_DRIVER_ID) {
+				driverBlock = true;
+				valid = GBASIONetlinkStateValid((const uint8_t*) item.data + sizeof(type), item.size - sizeof(type));
+			}
+		}
+		mStateExtdataDeinit(&extdata);
+		if (!valid) {
+			vfm->close(vfm);
+			return false;
+		}
+		vfm->seek(vfm, 0, SEEK_SET);
+	}
+#endif
 	bool success = mCoreLoadStateNamed(core, vfm, SAVESTATE_RTC);
 	vfm->close(vfm);
 	if (success && linked) {
+#ifdef M_CORE_GBA
+		if (_gbaLinked() && !driverBlock) {
+			GBASIONetlinkForget(&netlink);
+		}
+#endif
 		if (recordSize) {
 			_loadLinkedRecord(record);
 		} else {
