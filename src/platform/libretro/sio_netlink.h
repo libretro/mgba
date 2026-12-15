@@ -57,8 +57,9 @@ enum GBASIONetlinkFrame {
 
 /* The GBA link cable as "gba-sio" on the frontend's link interface, the role
  * GBASIOLockstepCoordinator plays inside one process. Multiplayer and normal
- * mode are carried; UART is not. The promise horizon follows the mode, since
- * a normal-mode word can take as little as 256 cycles. */
+ * mode are carried, and JOY as "gba-joy" on a port of its own; UART is not.
+ * The promise horizon follows the mode, since a normal-mode word can take as
+ * little as 256 cycles. */
 
 struct GBASIONetlink {
 	struct GBASIODriver d;
@@ -70,6 +71,22 @@ struct GBASIONetlink {
 	/* The handle attach returned. */
 	retro_link_port_t *handle;
 	bool attached;
+
+	/* The GameCube cable, on a port of its own: the frontend decides which
+	 * cable is seated. */
+	unsigned joyPort;
+	retro_link_port_t *joyHandle;
+	bool joyAttached;
+	unsigned joyPeers;
+	/* This port's index on its bus, which a reply carries. */
+	unsigned joyIndex;
+	/* The port's promise and latest grant. */
+	uint64_t joyPublishedSafeUntil;
+	uint64_t joyGrant;
+	/* Commands in landing order, answered at their landing ticks. */
+	struct mTimingEvent joyQueueEvent;
+	struct GBASIONetlinkQueued joyQueue[GBA_NETLINK_MAX_QUEUED];
+	unsigned joyQueueCount;
 
 	/* Index on the bus. Player 0 owns the clock. */
 	int selfId;
@@ -133,16 +150,17 @@ struct GBASIONetlink {
 	bool frameEdgeKnown;
 	uint64_t frameEnd;
 
-	/* Latest grant, and the local tick last reported. */
+	/* The link cable's latest grant, and the local tick last reported. */
 	uint64_t grant;
 	uint64_t reportedLocal;
 	bool reportedLocalKnown;
 	/* Latest tick the link event may fall due at. */
 	uint64_t eventLimit;
 
-	/* The advance in progress. A state saved inside it keeps it, and a load
-	 * sets resume until the next retro_run makes it again. */
-	struct GBASIONetlinkAdvance advance[1];
+	/* The advance in progress, the link cable's entry first. A state saved
+	 * inside it keeps it, and a load sets resume until the next retro_run
+	 * makes it again. */
+	struct GBASIONetlinkAdvance advance[2];
 	unsigned advanceCount;
 	bool advancing;
 	bool resume;

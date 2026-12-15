@@ -10,6 +10,19 @@
 
 #define NETLINK_PROTOCOL "gba-sio"
 
+/* The GameCube cable. */
+#define JOYLINK_PROTOCOL "gba-joy"
+
+/* Reply time from a command's landing: the reply bytes at 250 kbit/s, then
+ * a 14 us stop bit, each term rounded down on its own (PROTOCOLS.md). */
+#define JOY_GBA_BITS_PER_SECOND 250000
+#define JOY_GBA_STOP_BIT_NS 14000
+#define JOY_REPLY_CYCLES(BYTES) \
+	((uint64_t) (BYTES) * 8 * GBA_ARM7TDMI_FREQUENCY / JOY_GBA_BITS_PER_SECOND + \
+	 (uint64_t) JOY_GBA_STOP_BIT_NS * GBA_ARM7TDMI_FREQUENCY / 1000000000)
+/* The shortest reply: how far past a command's landing nothing is sent. */
+#define JOY_REPLY_MIN_CYCLES JOY_REPLY_CYCLES(1)
+
 /* Floor for the rendezvous grain, used before the party is known. Every grain
  * is a rendezvous, so a finer one costs more than it buys. */
 #define NETLINK_GRAIN 256
@@ -99,7 +112,11 @@ enum {
 	NL_XFER_START,
 	NL_XFER_DATA,
 	NL_LINES,
-	NL_STATE_ACK
+	NL_STATE_ACK,
+
+	/* The GameCube cable's command and reply. */
+	NL_JOY_CMD,
+	NL_JOY_REPLY
 };
 #define NL_MSG_SIZE GBA_NETLINK_MESSAGE_SIZE
 
@@ -115,15 +132,18 @@ static uint32_t _read32(const uint8_t* p) {
 }
 
 /* The driver's savestate block, little-endian and fixed size: the version,
- * the fields in GBASIONetlinkSaveState's order, then any advance in progress. */
-#define STATE_VERSION 2
+ * the fields in GBASIONetlinkSaveState's order, the GameCube port's part,
+ * then any advance in progress. */
+#define STATE_VERSION 3
 #define STATE_ENTRY_SIZE (8 + 4 + NL_MSG_SIZE)
 #define STATE_HEAD_SIZE 201
 #define STATE_QUEUE_OFFSET STATE_HEAD_SIZE
 #define STATE_HELD_OFFSET (STATE_QUEUE_OFFSET + 4 + GBA_NETLINK_MAX_QUEUED * STATE_ENTRY_SIZE)
-#define STATE_ADVANCE_OFFSET (STATE_HELD_OFFSET + 4 + GBA_NETLINK_MAX_HELD * STATE_ENTRY_SIZE)
+#define STATE_JOY_OFFSET (STATE_HELD_OFFSET + 4 + GBA_NETLINK_MAX_HELD * STATE_ENTRY_SIZE)
+#define STATE_JOY_QUEUE_OFFSET (STATE_JOY_OFFSET + 4 + 4 + 8 + 8 + 1 + 4)
+#define STATE_ADVANCE_OFFSET (STATE_JOY_QUEUE_OFFSET + 4 + GBA_NETLINK_MAX_QUEUED * STATE_ENTRY_SIZE)
 #define STATE_ADVANCE_ENTRY_SIZE (8 + 8 + 8 + 4)
-#define STATE_ADVANCE_EVENT_OFFSET (STATE_ADVANCE_OFFSET + 1 + 4 + STATE_ADVANCE_ENTRY_SIZE)
+#define STATE_ADVANCE_EVENT_OFFSET (STATE_ADVANCE_OFFSET + 1 + 4 + 2 * STATE_ADVANCE_ENTRY_SIZE)
 #define STATE_SIZE (STATE_ADVANCE_EVENT_OFFSET + 8 + 4 + 4)
 #define STATE_BOOKED_LINK 1
 #define STATE_BOOKED_QUEUE 2
@@ -185,6 +205,7 @@ static uint32_t GBASIONetlinkDriverId(const struct GBASIODriver* driver);
 static bool GBASIONetlinkLoadState(struct GBASIODriver* driver, const void* state, size_t size);
 static void GBASIONetlinkSaveState(struct GBASIODriver* driver, void** state, size_t* size);
 static void _netlinkEvent(struct mTiming* timing, void* context, uint32_t cyclesLate);
+static void _joyQueueEvent(struct mTiming* timing, void* context, uint32_t cyclesLate);
 static void _frameEndEvent(struct mTiming* timing, void* context, uint32_t cyclesLate);
 static void _queueEvent(struct mTiming* timing, void* context, uint32_t cyclesLate);
 static void _updateReady(struct GBASIONetlink* nl);
@@ -310,6 +331,24 @@ static void _refreshPeers(struct GBASIONetlink* nl) {
 	}
 }
 
+/* The GameCube port's membership: whether a GameCube is on its lead, and
+ * this port's index there, which a reply carries. Returns whether either
+ * changed. */
+static bool _readJoyPeers(struct GBASIONetlink* nl) {
+	unsigned wasIndex = nl->joyIndex;
+	unsigned wasPeers = nl->joyPeers;
+	unsigned count = 0;
+	int id = nl->joyAttached ? nl->link->peers(nl->joyHandle, &count) : -1;
+	if (id < 0) {
+		nl->joyIndex = 0;
+		nl->joyPeers = 0;
+	} else {
+		nl->joyIndex = (unsigned) id;
+		nl->joyPeers = count;
+	}
+	return nl->joyIndex != wasIndex || nl->joyPeers != wasPeers;
+}
+
 static void _send(struct GBASIONetlink* nl, uint64_t tick, uint8_t type, uint32_t a, uint32_t b) {
 	_sendTo(nl, tick, RETRO_LINK_BROADCAST, type, a, b);
 }
@@ -402,9 +441,10 @@ static void _sendHeld(struct GBASIONetlink* nl) {
 	nl->heldCount = 0;
 }
 
-/* The port's latest grant, which is how far the machine may run. */
+/* The lower of the two ports' latest grants, which is how far the machine
+ * may run. */
 static uint64_t _lowGrant(const struct GBASIONetlink* nl) {
-	return nl->grant;
+	return nl->joyGrant < nl->grant ? nl->joyGrant : nl->grant;
 }
 
 /* The machine's tick, clamped to the grant and the frame-end tick. */
@@ -417,17 +457,45 @@ static uint64_t _reported(const struct GBASIONetlink* nl, uint64_t now) {
 	return local;
 }
 
-/* Makes the advance nl->advance holds and takes its grant. */
-static uint64_t _makeAdvance(struct GBASIONetlink* nl, uint32_t* wakeFlags) {
-	uint32_t wake = nl->advance[0].wake;
-	uint64_t grant;
+/* The GameCube port's promise. A command not yet received lands at or after
+ * the port's latest grant, or where the port stands when nothing bounds it,
+ * and one received lands at its landing tick. None is answered sooner than
+ * the shortest reply after it lands. */
+static uint64_t _joySafe(const struct GBASIONetlink* nl, uint64_t local) {
+	uint64_t from = nl->joyGrant == RETRO_LINK_UNBOUNDED ? local : nl->joyGrant;
+	uint64_t safe;
+	if (nl->joyQueueCount && nl->joyQueue[0].tick < from) {
+		from = nl->joyQueue[0].tick;
+	}
+	safe = from + JOY_REPLY_MIN_CYCLES;
+	return safe > nl->joyPublishedSafeUntil ? safe : nl->joyPublishedSafeUntil;
+}
 
+/* Makes the advance nl->advance holds and takes its grants. Returns the
+ * lower grant. */
+static uint64_t _makeAdvance(struct GBASIONetlink* nl, uint32_t* wakeFlags) {
+	struct retro_link_wait waits[2];
+	struct retro_link_wait* list[2];
+	uint64_t grant;
+	unsigned i;
+
+	for (i = 0; i < nl->advanceCount; ++i) {
+		waits[i].handle = i ? nl->joyHandle : nl->handle;
+		waits[i].local_tick = nl->advance[i].local;
+		waits[i].safe_tick = nl->advance[i].safe;
+		waits[i].request_tick = nl->advance[i].request;
+		waits[i].grant = RETRO_LINK_UNBOUNDED;
+		waits[i].wake_flags = nl->advance[i].wake;
+		list[i] = &waits[i];
+	}
 	nl->advancing = true;
-	nl->grant = nl->link->advance(nl->handle, nl->advance[0].local, nl->advance[0].safe, nl->advance[0].request,
-	                              wake != RETRO_LINK_WAKE_NONE ? &wake : NULL);
+	nl->link->advance_multi(list, nl->advanceCount);
 	nl->advancing = false;
+
+	nl->grant = waits[0].grant;
+	nl->joyGrant = nl->advanceCount > 1 ? waits[1].grant : RETRO_LINK_UNBOUNDED;
 	if (wakeFlags) {
-		*wakeFlags = wake;
+		*wakeFlags = waits[0].wake_flags | (nl->advanceCount > 1 ? waits[1].wake_flags : RETRO_LINK_WAKE_NONE);
 	}
 	grant = _lowGrant(nl);
 	if (grant == RETRO_LINK_UNBOUNDED) {
@@ -439,8 +507,9 @@ static uint64_t _makeAdvance(struct GBASIONetlink* nl, uint32_t* wakeFlags) {
 	return grant;
 }
 
-/* Advance with promise `sioSafe` and `request`, clamped to the frame end and
- * the promise. Returns the grant. */
+/* Every attached port in one advance_multi. `sioSafe` becomes the link
+ * cable's promise. Each request is clamped to the frame end and the promises
+ * of the ports on a bus. Returns the lower grant. */
 static uint64_t _advanceAll(struct GBASIONetlink* nl, uint64_t local, uint64_t sioSafe, uint64_t request, uint32_t* wakeFlags) {
 	uint32_t ask = wakeFlags ? RETRO_LINK_WAKE_MESSAGE | RETRO_LINK_WAKE_TOPOLOGY | RETRO_LINK_WAKE_DETACHED : RETRO_LINK_WAKE_NONE;
 	uint64_t bound;
@@ -461,10 +530,16 @@ static uint64_t _advanceAll(struct GBASIONetlink* nl, uint64_t local, uint64_t s
 	}
 	nl->reportedLocal = local;
 	nl->reportedLocalKnown = true;
+	if (nl->joyAttached) {
+		nl->joyPublishedSafeUntil = _joySafe(nl, local);
+	}
 
 	bound = request < nl->frameEnd ? request : nl->frameEnd;
 	if (nl->peers > 0 && nl->publishedSafeUntil < bound) {
 		bound = nl->publishedSafeUntil;
+	}
+	if (nl->joyAttached && nl->joyPeers > 0 && nl->joyPublishedSafeUntil < bound) {
+		bound = nl->joyPublishedSafeUntil;
 	}
 
 	nl->advance[0].local = local;
@@ -472,6 +547,13 @@ static uint64_t _advanceAll(struct GBASIONetlink* nl, uint64_t local, uint64_t s
 	nl->advance[0].request = nl->publishedSafeUntil < bound ? nl->publishedSafeUntil : bound;
 	nl->advance[0].wake = ask;
 	nl->advanceCount = 1;
+	if (nl->joyAttached) {
+		nl->advance[1].local = local;
+		nl->advance[1].safe = nl->joyPublishedSafeUntil;
+		nl->advance[1].request = nl->joyPublishedSafeUntil < bound ? nl->joyPublishedSafeUntil : bound;
+		nl->advance[1].wake = ask;
+		nl->advanceCount = 2;
+	}
 	return _makeAdvance(nl, wakeFlags);
 }
 
@@ -606,6 +688,54 @@ static void _updateReady(struct GBASIONetlink* nl) {
 	sio->siocnt = GBASIOMultiplayerSetSlave(sio->siocnt, nl->selfId || nl->peers < 2);
 }
 
+/* Answer a JOY bus command through GBASIOJOYSendCommand. The reply is stamped
+ * at the command's landing tick plus its time on the wire; an unknown command
+ * gets an empty reply after the shortest reply time. */
+static void _answerJoy(struct GBASIONetlink* nl, const uint8_t* msg, uint64_t landing) {
+	uint8_t buffer[8];
+	uint8_t reply[NL_MSG_SIZE];
+	uint8_t command = msg[4];
+	uint64_t stamp;
+	int sent;
+
+	memset(buffer, 0, sizeof(buffer));
+	memcpy(buffer, &msg[5], 4);
+
+	switch (command) {
+	case JOY_RESET:
+	case JOY_POLL:
+		stamp = landing + JOY_REPLY_CYCLES(3);
+		break;
+	case JOY_TRANS:
+		stamp = landing + JOY_REPLY_CYCLES(5);
+		break;
+	case JOY_RECV:
+		stamp = landing + JOY_REPLY_CYCLES(1);
+		break;
+	default:
+		stamp = landing + JOY_REPLY_MIN_CYCLES;
+		break;
+	}
+
+	sent = GBASIOJOYSendCommand(&nl->d, (enum GBASIOJOYCommand) command, buffer);
+	if (sent < 0) {
+		sent = 0;
+	}
+	if (sent > 5) {
+		sent = 5;
+	}
+
+	memset(reply, 0, sizeof(reply));
+	reply[0] = NL_JOY_REPLY;
+	reply[1] = (uint8_t) nl->joyIndex;
+	reply[4] = (uint8_t) sent;
+	memcpy(&reply[5], buffer, (size_t) sent);
+	if (stamp < nl->joyPublishedSafeUntil) {
+		mLOG(GBA_SIO, ERROR, "netlink: JOY reply stamp %" PRIu64 " below the promise, %" PRIu64, stamp, nl->joyPublishedSafeUntil);
+	}
+	nl->link->send_msg(nl->joyHandle, stamp, RETRO_LINK_BROADCAST, reply, sizeof(reply));
+}
+
 static void _latchPendingStart(struct GBASIONetlink* nl) {
 	uint32_t word;
 	uint64_t now = _now(nl);
@@ -686,6 +816,46 @@ static void _pump(struct GBASIONetlink* nl) {
 	}
 }
 
+/* The same for the GameCube port, kept apart because the two ports carry
+ * different protocols and must never be read as one another. Each command is
+ * answered at its landing tick. */
+static void _pumpJoy(struct GBASIONetlink* nl) {
+	uint8_t msg[NL_MSG_SIZE];
+	uint64_t tick;
+	unsigned from;
+	size_t len;
+	bool queued = false;
+
+	if (!nl->joyAttached) {
+		return;
+	}
+	if (nl->frame == GBA_NETLINK_AT_EDGE) {
+		_outsideFrame("recv_msg");
+		return;
+	}
+
+	for (;;) {
+		len = sizeof(msg);
+		if (!nl->link->recv_msg(nl->joyHandle, &tick, &from, msg, &len)) {
+			if (!len) {
+				break;
+			}
+			mLOG(GBA_SIO, WARN, "netlink: dropped a %u-byte message on the GameCube port", (unsigned) len);
+			if (!nl->link->recv_msg(nl->joyHandle, &tick, &from, NULL, &len)) {
+				break;
+			}
+			continue;
+		}
+		if (len == NL_MSG_SIZE && msg[0] == NL_JOY_CMD) {
+			_queueMessage(nl->joyQueue, &nl->joyQueueCount, tick, from, msg);
+			queued = true;
+		}
+	}
+	if (queued) {
+		_bookQueue(nl, &nl->joyQueueEvent, nl->joyQueue, nl->joyQueueCount);
+	}
+}
+
 static void _queueEvent(struct mTiming* timing, void* context, uint32_t cyclesLate) {
 	struct GBASIONetlink* nl = context;
 	uint64_t now;
@@ -714,6 +884,33 @@ static void _queueEvent(struct mTiming* timing, void* context, uint32_t cyclesLa
 		_latchPendingStart(nl);
 	}
 	_bookQueue(nl, &nl->queueEvent, nl->queue, nl->queueCount);
+}
+
+static void _joyQueueEvent(struct mTiming* timing, void* context, uint32_t cyclesLate) {
+	struct GBASIONetlink* nl = context;
+	uint64_t now;
+	UNUSED(cyclesLate);
+
+	if (!nl->joyAttached) {
+		return;
+	}
+	/* A command is answered by a send, which waits for the next frame. */
+	if (nl->frame != GBA_NETLINK_IN_FRAME) {
+		if (nl->frame == GBA_NETLINK_AT_EDGE) {
+			_outsideFrame("JOY command event");
+		}
+		mTimingSchedule(timing, &nl->joyQueueEvent, 1);
+		return;
+	}
+
+	now = _now(nl);
+	while (nl->joyQueueCount && nl->joyQueue[0].tick <= now) {
+		struct GBASIONetlinkQueued landed = nl->joyQueue[0];
+		--nl->joyQueueCount;
+		memmove(&nl->joyQueue[0], &nl->joyQueue[1], nl->joyQueueCount * sizeof(nl->joyQueue[0]));
+		_answerJoy(nl, landed.message, landed.tick);
+	}
+	_bookQueue(nl, &nl->joyQueueEvent, nl->joyQueue, nl->joyQueueCount);
 }
 
 /* This machine's data lines as the cable leaves them: SI from the peer's SO,
@@ -798,12 +995,19 @@ void GBASIONetlinkCreate(struct GBASIONetlink* nl, const struct retro_link_inter
 	nl->queueEvent.name = "GBA SIO Netlink Messages";
 	nl->queueEvent.callback = _queueEvent;
 	nl->queueEvent.priority = 0x7F;
+	nl->joyQueueEvent.context = nl;
+	nl->joyQueueEvent.name = "GBA JOY Netlink Commands";
+	nl->joyQueueEvent.callback = _joyQueueEvent;
+	nl->joyQueueEvent.priority = 0x7F;
 	nl->frame = GBA_NETLINK_AT_EDGE;
 	nl->grant = RETRO_LINK_UNBOUNDED;
+	nl->joyGrant = RETRO_LINK_UNBOUNDED;
 	nl->eventLimit = RETRO_LINK_UNBOUNDED;
 
 	nl->link = link;
 	nl->port = port;
+	/* The GameCube lead's port sits beside the link cable's. */
+	nl->joyPort = port + 1;
 	nl->syncGrain = NETLINK_GRAIN;
 	nl->publishedSafeUntil = 0;
 	nl->activeUntil = 0;
@@ -816,6 +1020,10 @@ void GBASIONetlinkDestroy(struct GBASIONetlink* nl) {
 	if (nl->attached && nl->link) {
 		nl->link->detach(nl->handle);
 		nl->attached = false;
+	}
+	if (nl->joyAttached && nl->link) {
+		nl->link->detach(nl->joyHandle);
+		nl->joyAttached = false;
 	}
 }
 
@@ -832,6 +1040,15 @@ static bool GBASIONetlinkInit(struct GBASIODriver* driver) {
 	nl->attached = true;
 	_refreshPeers(nl);
 
+	/* The GameCube lead's port, alongside the link cable's. Attaching costs
+	 * nothing while nothing is cabled to it: an unjoined port bounds no one and
+	 * carries nothing, so a handheld that never meets a GameCube is unaffected. */
+	nl->joyHandle = nl->link->attach(nl->joyPort, JOYLINK_PROTOCOL, GBA_ARM7TDMI_FREQUENCY);
+	if (nl->joyHandle) {
+		nl->joyAttached = true;
+		_readJoyPeers(nl);
+	}
+
 	mTimingSchedule(&driver->p->p->timing, &nl->event, (int32_t) nl->syncGrain);
 	return true;
 }
@@ -841,6 +1058,7 @@ static void GBASIONetlinkDeinit(struct GBASIODriver* driver) {
 	mTimingDeschedule(&driver->p->p->timing, &nl->event);
 	mTimingDeschedule(&driver->p->p->timing, &nl->frameEndEvent);
 	mTimingDeschedule(&driver->p->p->timing, &nl->queueEvent);
+	mTimingDeschedule(&driver->p->p->timing, &nl->joyQueueEvent);
 	GBASIONetlinkDestroy(nl);
 }
 
@@ -862,6 +1080,7 @@ static void GBASIONetlinkReset(struct GBASIODriver* driver) {
 	nl->frameEdgeKnown = false;
 	nl->reportedLocalKnown = false;
 	nl->grant = RETRO_LINK_UNBOUNDED;
+	nl->joyGrant = RETRO_LINK_UNBOUNDED;
 	nl->eventLimit = RETRO_LINK_UNBOUNDED;
 
 	/* GBAReset's mTimingClear removed the event. */
@@ -873,6 +1092,10 @@ static void GBASIONetlinkReset(struct GBASIODriver* driver) {
 	mTimingDeschedule(&driver->p->p->timing, &nl->queueEvent);
 	if (nl->queueCount) {
 		mTimingSchedule(&driver->p->p->timing, &nl->queueEvent, 0);
+	}
+	mTimingDeschedule(&driver->p->p->timing, &nl->joyQueueEvent);
+	if (nl->joyQueueCount) {
+		mTimingSchedule(&driver->p->p->timing, &nl->joyQueueEvent, 0);
 	}
 }
 
@@ -908,6 +1131,10 @@ static bool GBASIONetlinkHandlesMode(struct GBASIODriver* driver, enum GBASIOMod
 
 static int GBASIONetlinkConnectedDevices(struct GBASIODriver* driver) {
 	struct GBASIONetlink* nl = (struct GBASIONetlink*) driver;
+	if (nl->mode == GBA_SIO_JOYBUS) {
+		/* A GameCube is one device. */
+		return nl->joyPeers >= 2 ? 1 : 0;
+	}
 	/* Cached: the link event refreshes membership each grain. */
 	/* mGBA counts the other machines on the cable, not including this one. */
 	return nl->peers > 0 ? (int) (nl->peers - 1) : 0;
@@ -1109,14 +1336,17 @@ bool GBASIONetlinkStateValid(const void* state, size_t size) {
 	return size == STATE_SIZE && _read32(block) == STATE_VERSION &&
 	       _read32(&block[STATE_QUEUE_OFFSET]) <= GBA_NETLINK_MAX_QUEUED &&
 	       _read32(&block[STATE_HELD_OFFSET]) <= GBA_NETLINK_MAX_HELD &&
-	       _read32(&block[STATE_ADVANCE_OFFSET + 1]) <= 1;
+	       _read32(&block[STATE_JOY_QUEUE_OFFSET]) <= GBA_NETLINK_MAX_QUEUED &&
+	       _read32(&block[STATE_ADVANCE_OFFSET + 1]) <= 2;
 }
 
-/* At a frame edge or inside the link event's advance. Makes no link calls. */
+/* At a frame edge or inside the link event's advance. The GameCube port's
+ * grant is kept for the next frame-start advance. Makes no link calls. */
 static void GBASIONetlinkSaveState(struct GBASIODriver* driver, void** state, size_t* size) {
 	struct GBASIONetlink* nl = (struct GBASIONetlink*) driver;
 	struct mTiming* timing = &driver->p->p->timing;
 	uint32_t booked = 0;
+	bool joyBooked;
 	bool inAdvance;
 	uint8_t* block;
 	uint8_t* p;
@@ -1214,6 +1444,22 @@ static void GBASIONetlinkSaveState(struct GBASIODriver* driver, void** state, si
 		p += NL_MSG_SIZE;
 	}
 
+	p = &block[STATE_JOY_OFFSET];
+	_put32(&p, nl->joyIndex);
+	_put32(&p, nl->joyPeers);
+	_put64(&p, nl->joyPublishedSafeUntil);
+	_put64(&p, nl->joyGrant);
+	joyBooked = mTimingIsScheduled(timing, &nl->joyQueueEvent);
+	_put8(&p, joyBooked);
+	_put32(&p, joyBooked ? (uint32_t) mTimingUntil(timing, &nl->joyQueueEvent) : 0);
+	_put32(&p, nl->joyQueueCount);
+	for (i = 0; i < nl->joyQueueCount; ++i) {
+		_put64(&p, nl->joyQueue[i].tick);
+		_put32(&p, nl->joyQueue[i].from);
+		memcpy(p, nl->joyQueue[i].message, NL_MSG_SIZE);
+		p += NL_MSG_SIZE;
+	}
+
 	/* An advance in progress, with the CPU's next event as it stands. */
 	inAdvance = nl->advancing || nl->resume;
 	p = &block[STATE_ADVANCE_OFFSET];
@@ -1253,6 +1499,8 @@ static bool GBASIONetlinkLoadState(struct GBASIODriver* driver, const void* stat
 	int32_t linkUntil;
 	int32_t queueUntil;
 	int32_t completeUntil;
+	bool joyBooked;
+	int32_t joyUntil;
 	int32_t cpuNextEvent;
 	unsigned i;
 
@@ -1328,6 +1576,20 @@ static bool GBASIONetlinkLoadState(struct GBASIODriver* driver, const void* stat
 		memcpy(nl->held[i].message, p, NL_MSG_SIZE);
 		p += NL_MSG_SIZE;
 	}
+	p = &block[STATE_JOY_OFFSET];
+	nl->joyIndex = _take32(&p);
+	nl->joyPeers = _take32(&p);
+	nl->joyPublishedSafeUntil = _take64(&p);
+	nl->joyGrant = _take64(&p);
+	joyBooked = _take8(&p);
+	joyUntil = (int32_t) _take32(&p);
+	nl->joyQueueCount = _take32(&p);
+	for (i = 0; i < nl->joyQueueCount; ++i) {
+		nl->joyQueue[i].tick = _take64(&p);
+		nl->joyQueue[i].from = _take32(&p);
+		memcpy(nl->joyQueue[i].message, p, NL_MSG_SIZE);
+		p += NL_MSG_SIZE;
+	}
 	p = &block[STATE_ADVANCE_OFFSET];
 	nl->resume = _take8(&p);
 	nl->advanceCount = _take32(&p);
@@ -1354,6 +1616,13 @@ static bool GBASIONetlinkLoadState(struct GBASIODriver* driver, const void* stat
 	if (!(booked & STATE_BOOKED_COMPLETE)) {
 		driver->p->completeEvent.when = mTimingCurrentTime(timing) + completeUntil;
 	}
+
+	/* Commands are answered only under the membership they came in under. */
+	if (_readJoyPeers(nl)) {
+		nl->joyQueueCount = 0;
+		joyBooked = false;
+	}
+	_bookSaved(timing, &nl->joyQueueEvent, joyBooked, joyUntil);
 
 	/* Under different membership, queued messages name the wrong senders:
 	 * forget them and have every peer announce again. */
@@ -1399,12 +1668,16 @@ void GBASIONetlinkForget(struct GBASIONetlink* nl) {
 	nl->frameEdgeKnown = false;
 	nl->reportedLocalKnown = false;
 	nl->grant = RETRO_LINK_UNBOUNDED;
+	nl->joyGrant = RETRO_LINK_UNBOUNDED;
 	nl->eventLimit = RETRO_LINK_UNBOUNDED;
+	nl->joyQueueCount = 0;
 	mTimingDeschedule(timing, &nl->frameEndEvent);
 	mTimingDeschedule(timing, &nl->queueEvent);
+	mTimingDeschedule(timing, &nl->joyQueueEvent);
 
 	_readPeers(nl);
 	_peersChanged(nl);
+	_readJoyPeers(nl);
 	mTimingDeschedule(timing, &nl->event);
 	mTimingSchedule(timing, &nl->event, (int32_t) nl->syncGrain);
 }
@@ -1419,6 +1692,7 @@ static uint64_t _eventAdvance(struct GBASIONetlink* nl, uint64_t now) {
 	}
 	grant = _advanceAll(nl, local, safe, nl->frameEnd, NULL);
 	_pump(nl);
+	_pumpJoy(nl);
 	return grant;
 }
 
@@ -1461,15 +1735,16 @@ static void _netlinkEvent(struct mTiming* timing, void* context, uint32_t cycles
 	_updateMultibootReady(nl);
 
 	/* Publish before reading, so a waiting peer can move. */
-	/* Only with a peer on the wire. */
+	/* Only with a peer on either wire. */
 	grant = _lowGrant(nl);
-	if (nl->peers >= 2 || nl->transferActive || nl->pendingStart || grant != RETRO_LINK_UNBOUNDED) {
+	if (nl->peers >= 2 || nl->joyPeers >= 2 || nl->transferActive || nl->pendingStart || grant != RETRO_LINK_UNBOUNDED) {
 		nl->eventNow = now;
 		nl->eventLate = cyclesLate;
 		_eventAdvanceOn(nl, now, _eventAdvance(nl, now));
 	} else {
 		_pump(nl);
-		}
+		_pumpJoy(nl);
+	}
 
 	_finishEvent(nl, now, cyclesLate);
 }
@@ -1508,6 +1783,12 @@ static void _finishEvent(struct GBASIONetlink* nl, uint64_t now, uint32_t cycles
 	if (nl->pendingStart && nl->wordReadyTick > now &&
 	    nl->wordReadyTick - now < (uint64_t) step) {
 		step = (int32_t) (nl->wordReadyTick - now);
+	}
+
+	/* A GameCube on the other lead: each advance moves that port's promise
+	 * on by at most the shortest reply, so ask again at least that often. */
+	if (nl->joyPeers >= 2 && step > (int32_t) JOY_REPLY_MIN_CYCLES) {
+		step = (int32_t) JOY_REPLY_MIN_CYCLES;
 	}
 
 	step -= (int32_t) cyclesLate;
@@ -1559,7 +1840,9 @@ void GBASIONetlinkFrameStart(struct GBASIONetlink* nl) {
 	_sendHeld(nl);
 	/* Membership changes only at a frame edge. */
 	_refreshPeers(nl);
+	_readJoyPeers(nl);
 	_pump(nl);
+	_pumpJoy(nl);
 
 	/* The link event was booked under an earlier grant, or none. */
 	if (mTimingIsScheduled(timing, &nl->event)) {
@@ -1592,6 +1875,7 @@ void GBASIONetlinkFrameResume(struct GBASIONetlink* nl) {
 	nl->frame = GBA_NETLINK_IN_FRAME;
 	grant = _makeAdvance(nl, NULL);
 	_pump(nl);
+	_pumpJoy(nl);
 	_eventAdvanceOn(nl, nl->eventNow, grant);
 	_finishEvent(nl, nl->eventNow, nl->eventLate);
 
@@ -1620,6 +1904,7 @@ void GBASIONetlinkFrameEnd(struct GBASIONetlink* nl) {
 	safe = nl->publishedSafeUntil > nl->frameEnd ? nl->publishedSafeUntil : nl->frameEnd;
 	_advanceAll(nl, nl->frameEnd, safe, nl->frameEnd, NULL);
 	_pump(nl);
+	_pumpJoy(nl);
 
 	nl->frameEdge = nl->frameEnd;
 	nl->frameEdgeKnown = true;
