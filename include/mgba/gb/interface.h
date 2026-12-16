@@ -76,6 +76,18 @@ struct GBSIODriver {
 	uint8_t (*writeSC)(struct GBSIODriver* driver, uint8_t value);
 };
 
+/* The far end of the Game Boy Color's infrared port: told when RP is written,
+ * and asked whether the receiver is lit. With none installed it is dark. */
+struct GB;
+struct GBInfraredDriver {
+	struct GB* p;
+
+	bool (*init)(struct GBInfraredDriver* driver);
+	void (*deinit)(struct GBInfraredDriver* driver);
+	void (*writeRP)(struct GBInfraredDriver* driver, uint8_t value);
+	bool (*readLight)(struct GBInfraredDriver* driver);
+};
+
 struct GBCartridgeOverride {
 	int headerCrc32;
 	enum GBModel model;
