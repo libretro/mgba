@@ -306,6 +306,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "OFF"
    },
    {
+      "mgba_link_cable",
+      "Link Cable (Restart)",
+      NULL,
+      "Connect this machine to others in the same frontend over its link interface, for multiplayer games. The frontend decides which machines are connected; without a link interface this does nothing.",
+      NULL,
+      "system",
+      {
+         { "ON",  "enabled" },
+         { "OFF", "disabled" },
+         { NULL, NULL },
+      },
+      "ON"
+   },
+   {
       "mgba_idle_optimization",
       "Idle Loop Removal",
       NULL,
